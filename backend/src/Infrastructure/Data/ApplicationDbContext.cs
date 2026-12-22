@@ -17,9 +17,15 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
     public DbSet<SuggestionSupport> SuggestionSupports => Set<SuggestionSupport>();
     public DbSet<SuggestionActivity> SuggestionActivities => Set<SuggestionActivity>();
+
+    public Task<string> NextRegistrationNumberAsync(CancellationToken cancellationToken) =>
+        Database.SqlQuery<string>($"SELECT next_suggestion_registration_number() AS \"Value\"")
+            .SingleAsync(cancellationToken);
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.HasSequence<long>("suggestion_registration_numbers");
         builder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
     }
 }

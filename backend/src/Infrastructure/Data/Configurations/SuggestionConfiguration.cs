@@ -13,7 +13,7 @@ public class SuggestionConfiguration : IEntityTypeConfiguration<Suggestion>
 public void Configure(EntityTypeBuilder<Suggestion> builder)
     {
         builder.Property(t => t.Title).HasMaxLength(200).IsRequired();
-        builder.Property(t => t.RegistrationNumber).HasMaxLength(200);
+        builder.Property(t => t.RegistrationNumber).HasMaxLength(201);
         builder.Property(t => t.LastModified).IsConcurrencyToken();
         builder.HasIndex(s => s.RegistrationNumber).IsUnique();
         builder.Property(s => s.CreationKey).HasMaxLength(128);

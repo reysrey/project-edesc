@@ -96,7 +96,7 @@ public class SecurityTests : TestBase
         (await moderator.GetAsync($"{Suggestions}/{draft.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await moderator.GetAsync($"{Suggestions}/{elsewhere.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await moderator.GetAsync($"{Suggestions}/{inScope.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await moderator.PostAsJsonAsync($"{Suggestions}/{elsewhere.Id}/approve", new { regNumber = "M-1" }))
+        (await moderator.PostAsync($"{Suggestions}/{elsewhere.Id}/approve", null))
             .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
         await TestApp.RunAsUserAsync("employee@example.test", FixturePassword, [Roles.User]);
@@ -129,7 +129,7 @@ public class SecurityTests : TestBase
 
         using var allowed = new HttpRequestMessage(HttpMethod.Post, route);
         allowed.Headers.TryAddWithoutValidation("Origin", "https://localhost");
-        (await client.SendAsync(allowed)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await client.SendAsync(allowed)).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     [Test]
@@ -180,7 +180,7 @@ public class SecurityTests : TestBase
         var submitted = await first.Suggestions.SingleAsync(s => s.Id == idea.Id);
         var edit = await stale.Suggestions.SingleAsync(s => s.Id == idea.Id);
 
-        submitted.Submit();
+        submitted.Submit(await first.NextRegistrationNumberAsync(CancellationToken.None));
         await first.SaveChangesAsync();
         edit.Title = "Stale change";
         await Should.ThrowAsync<DbUpdateConcurrencyException>(() => stale.SaveChangesAsync());
@@ -271,7 +271,7 @@ public class SecurityTests : TestBase
         var replay = await Create(author, input, "archived-replay");
         replay.StatusCode.ShouldBe(HttpStatusCode.Created);
         (await replay.Content.ReadFromJsonAsync<Guid>()).ShouldBe(id);
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await ReadCard(author, id)).TemplateId.ShouldBe(template.Id);
     }
 
@@ -297,7 +297,7 @@ public class SecurityTests : TestBase
         mine.Items.Single(s => s.Id == draft.Id).AllowedActions.ShouldBe(new[] { "edit", "submit" });
         mine.Items.Single(s => s.Id == revision.Id).AllowedActions.ShouldBe(new[] { "edit", "submit" });
         (await ReadCard(author, revision.Id)).AllowedActions.ShouldBe(new[] { "edit", "submit" });
-        (await author.PostAsync($"{Suggestions}/{revision.Id}/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await author.PostAsync($"{Suggestions}/{revision.Id}/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await observer.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await observer.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         var observerMine = await observer.GetFromJsonAsync<PagedResult<SuggestionDto>>(Suggestions + "/search?scope=mine", JsonOptions);
@@ -320,7 +320,7 @@ public class SecurityTests : TestBase
         edits.Select(result => result.StatusCode).ShouldBe(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }, ignoreOrder: true);
         (await ReadCard(author, draft.Id)).Status.ShouldBe(SuggestionStatus.Draft);
 
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await ReadCard(moderator, draft.Id)).AllowedActions.ShouldContain("moderate");
         (await moderator.PostAsJsonAsync(route + "/return", new { reason = "Clarify the solution" }))
@@ -344,18 +344,19 @@ public class SecurityTests : TestBase
         revised.Status.ShouldBe(SuggestionStatus.ReturnedByManager);
         revised.SubmissionCount.ShouldBe(returned.SubmissionCount);
 
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await moderator.PostAsJsonAsync(route + "/return", new { reason = "Clarify the object" }))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var returnedAgain = await ReadCard(author, draft.Id);
         returnedAgain.Status.ShouldBe(returned.Status);
         returnedAgain.SubmissionCount.ShouldBe(returned.SubmissionCount + 1);
 
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
-        (await moderator.PostAsJsonAsync(route + "/approve", new { regNumber = "MVP-01-1" }))
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await moderator.PostAsync(route + "/approve", null))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var inCommission = await ReadCard(leader, draft.Id);
-        inCommission.RegistrationNumber.ShouldBe("MVP-01-1");
+        returned.RegistrationNumber.ShouldNotBeNullOrWhiteSpace();
+        inCommission.RegistrationNumber.ShouldBe(returned.RegistrationNumber);
         inCommission.AllowedActions.ShouldContain("commission");
     }
 
@@ -376,8 +377,8 @@ public class SecurityTests : TestBase
         using var leader = await Login("leader@example.test");
         var route = $"{Suggestions}/{idea.Id}";
 
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
-        (await moderator.PostAsJsonAsync(route + "/approve", new { regNumber = "COM-1" }))
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await moderator.PostAsync(route + "/approve", null))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var card = await ReadCard(moderator, idea.Id);
         card.AllowedActions.ShouldContain("commission");
@@ -396,12 +397,15 @@ public class SecurityTests : TestBase
         returned.History[0].Note.ShouldBe(decision.note);
         var notices = await author.GetFromJsonAsync<TestNotice[]>("/api/Users/notifications", JsonOptions);
         notices!.Length.ShouldBe(2);
-        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        card.RegistrationNumber.ShouldNotBeNullOrWhiteSpace();
+        notices.ShouldAllBe(n => n.RegistrationNumber == card.RegistrationNumber);
+        (await author.PostAsync(route + "/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await moderator.PostAsJsonAsync(route + "/approve", new { regNumber = "COM-2" }))
-            .StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await moderator.PostAsJsonAsync(route + "/approve", new { regNumber = "COM-1" }))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await moderator.PostAsync(route + "/approve", null))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var latest = await ReadCard(leader, idea.Id);
+        latest.RegistrationNumber.ShouldBe(card.RegistrationNumber);
         (await leader.PostAsJsonAsync(route + "/commission/approve", new { latest.Version }))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await ReadCard(author, idea.Id)).Status.ShouldBe(SuggestionStatus.ApprovedPlanning);
@@ -453,12 +457,19 @@ public class SecurityTests : TestBase
         });
         created.StatusCode.ShouldBe(HttpStatusCode.Created);
         var id = await created.Content.ReadFromJsonAsync<Guid>();
-        (await author.PostAsync($"{Suggestions}/{id}/submit", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await author.PostAsync($"{Suggestions}/{id}/submit", null)).StatusCode.ShouldBe(HttpStatusCode.OK);
         var anonymous = await ReadCard(reader, id);
         anonymous.AuthorName.ShouldBeNull();
         anonymous.CreatedBy.ShouldBeNull();
         var listing = await reader.GetFromJsonAsync<SuggestionDto[]>(Suggestions, JsonOptions);
         listing!.Single(s => s.Id == id).CreatedBy.ShouldBeNull();
+        listing!.Single(s => s.Id == id).AuthorName.ShouldBeNull();
+        listing!.Single(s => s.Id == idea.Id).AuthorName.ShouldBeNull();
+        var results = await reader.GetFromJsonAsync<SearchResult>(Suggestions + "/search?scope=board", JsonOptions);
+        var hidden = results!.Items.Single(s => s.Id == id);
+        hidden.CreatedBy.ShouldBeNull();
+        hidden.AuthorName.ShouldBeNull();
+        results.Items.Single(s => s.Id == idea.Id).AuthorName.ShouldBeNull();
         (await leader.PostAsJsonAsync(route + "/return", new { reason = "Измените" })).StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await author.GetFromJsonAsync<TestNotice[]>("/api/Users/notifications", JsonOptions))!.ShouldBeEmpty();
 
@@ -537,7 +548,7 @@ public class SecurityTests : TestBase
     private sealed record SearchResult(SuggestionDto[] Items);
     private sealed record VersionResult(string Version);
     private sealed record TestSettings(bool SupportEnabled, bool AnonymousEnabled, bool NotificationsEnabled, bool BoardEnabled, Guid Version);
-    private sealed record TestNotice(Guid SuggestionId, SuggestionStatus Status);
+    private sealed record TestNotice(Guid SuggestionId, SuggestionStatus Status, string? RegistrationNumber);
     private sealed record TestDirectoryEntry(string Email, string DepartmentName, string[] Roles);
     private sealed record TestProfile(string Email, string[] Roles);
     private sealed record SuggestionInput(

@@ -17,10 +17,12 @@ namespace KaizenBoard.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.HasSequence("suggestion_registration_numbers");
 
             modelBuilder.Entity("KaizenBoard.Domain.Entities.Department", b =>
                 {
@@ -161,8 +163,8 @@ namespace KaizenBoard.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("RegistrationNumber")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(201)
+                        .HasColumnType("character varying(201)");
 
                     b.Property<decimal?>("RewardAmount")
                         .HasPrecision(18, 2)

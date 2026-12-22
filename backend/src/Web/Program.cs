@@ -46,6 +46,10 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
+app.UseAuthentication();
+app.UseMiddleware<SessionValidationMiddleware>();
+app.UseAuthorization();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();

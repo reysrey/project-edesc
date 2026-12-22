@@ -6,6 +6,7 @@ namespace KaizenBoard.Application.Common.Interfaces;
 public interface IApplicationDbContext
 {
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
+    Task<string> NextRegistrationNumberAsync(CancellationToken cancellationToken);
     DbSet<Department> Departments { get; }
     DbSet<Suggestion> Suggestions { get; }
     DbSet<Template> Templates { get; }

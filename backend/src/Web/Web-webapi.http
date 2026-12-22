@@ -4,6 +4,11 @@
 @Email=administrator@localhost
 @Password=Administrator1!
 @BearerToken=<YourToken>
+@DepartmentId=<Id from registration-departments>
+
+GET {{Web_HostAddress}}/api/Users/registration-departments
+
+###
 
 # POST Users Register
 POST {{Web_HostAddress}}/api/Users/Register
@@ -11,7 +16,10 @@ Content-Type: application/json
 
 {
   "email": "{{Email}}",
-  "password": "{{Password}}"
+  "password": "{{Password}}",
+  "fullName": "Иванов Иван",
+  "position": "Инженер",
+  "departmentId": "{{DepartmentId}}"
 }
 
 ###

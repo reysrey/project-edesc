@@ -30,7 +30,7 @@ public class ApproveByManagerCommandHandler : IRequestHandler<ApproveByManagerCo
 
         var settings = await _context.ReadServiceSettingsAsync(cancellationToken);
         var previous = suggestion.Status;
-        suggestion.ApproveByManager(request.RegNumber);
+        suggestion.ApproveByManager();
         suggestion.RecordActivity(previous, _user.Id!, null, settings.NotificationsEnabled);
         await _context.SaveChangesAsync(cancellationToken);
         

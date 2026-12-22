@@ -8,7 +8,7 @@ namespace KaizenBoard.Domain.Entities;
 
 public class Suggestion: BaseAuditableEntity
 {
-    public string? RegistrationNumber { get; set; }
+    public string? RegistrationNumber { get; private set; }
     public Guid? TemplateId { get; set; }
     public string? CreationKey { get; init; }
     public string? CreationPayloadHash { get; init; }
@@ -42,29 +42,27 @@ public class Suggestion: BaseAuditableEntity
     public static bool CanBeModerated(SuggestionStatus status) =>
         status == SuggestionStatus.Submitted;
 
-    public void Submit()
+    public void Submit(string registrationNumber)
     {
         if (!CanSubmit(Status))
             throw new InvalidOperationException("Отправить можно только черновик или предложение после доработки");
+        ArgumentException.ThrowIfNullOrWhiteSpace(registrationNumber);
+        if (!string.IsNullOrWhiteSpace(RegistrationNumber) && RegistrationNumber != registrationNumber)
+            throw new InvalidOperationException("Регистрационный номер предложения нельзя изменить.");
 
+        RegistrationNumber = registrationNumber;
         Status = SuggestionStatus.Submitted;
         StatusDeadlineAt = DateTime.UtcNow.AddDays(1);
         SubmissionCount++;
     }
-    public void ApproveByManager(string regNumber)
+
+    public void ApproveByManager()
     {
         if (!CanBeModerated(Status))
             throw new InvalidOperationException("Одобрить можно только заявку, которая находится на проверке у руководителя.");
-        if (string.IsNullOrWhiteSpace(regNumber))
-            throw new ArgumentException("Регистрационный номер не может быть пустым.", nameof(regNumber));
-        if (RegistrationNumber is not null && RegistrationNumber != regNumber)
-            throw new InvalidOperationException("При повторной передаче сохраняется исходный регистрационный номер.");
 
         Status = SuggestionStatus.InCommission;
-        RegistrationNumber = regNumber;
         StatusDeadlineAt = DateTime.UtcNow.AddDays(14);
-         
-           
     }
 
     public void ReturnByManager(string reason)

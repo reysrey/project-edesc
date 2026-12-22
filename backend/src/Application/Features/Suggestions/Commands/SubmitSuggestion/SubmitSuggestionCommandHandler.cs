@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace KaizenBoard.Application.Features.Suggestions.Commands.SubmitSuggestion;
 
-public class SubmitSuggestionCommandHandler : IRequestHandler<SubmitSuggestionCommand, Unit>
+public class SubmitSuggestionCommandHandler : IRequestHandler<SubmitSuggestionCommand, string>
 {
     private readonly IApplicationDbContext _context;
     private readonly IUser _user;
@@ -17,7 +17,7 @@ public class SubmitSuggestionCommandHandler : IRequestHandler<SubmitSuggestionCo
         _user = user;
     }
 
-    public async Task<Unit> Handle(SubmitSuggestionCommand request, CancellationToken cancellationToken)
+    public async Task<string> Handle(SubmitSuggestionCommand request, CancellationToken cancellationToken)
     {
         var suggestion = await _context.Suggestions
             .ExcludeForeignDrafts(_user.Id)
@@ -30,11 +30,17 @@ public class SubmitSuggestionCommandHandler : IRequestHandler<SubmitSuggestionCo
         if (suggestion.CreatedBy != _user.Id)
             throw new ForbiddenAccessException();
 
+        if (request.ExpectedSubmissionCount is int expected && expected != suggestion.SubmissionCount)
+            throw new InvalidOperationException("Предложение уже подавалось. Обновите карточку перед повторной подачей.");
+
         var previous = suggestion.Status;
-        suggestion.Submit();
+        var number = string.IsNullOrWhiteSpace(suggestion.RegistrationNumber)
+            ? await _context.NextRegistrationNumberAsync(cancellationToken)
+            : suggestion.RegistrationNumber;
+        suggestion.Submit(number);
         suggestion.RecordActivity(previous, _user.Id!, null, false);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Unit.Value;
+        return number;
     }
 }

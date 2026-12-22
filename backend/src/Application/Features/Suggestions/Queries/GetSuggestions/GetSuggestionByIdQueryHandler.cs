@@ -57,7 +57,7 @@ public class GetSuggestionByIdQueryHandler : IRequestHandler<GetSuggestionByIdQu
         var visibleAuthor = suggestion.IsAnonymous && !isMine ? null : suggestion.CreatedBy;
         var authorName = visibleAuthor is null
             ? null
-            : await _identityService.GetUserDisplayNameAsync(visibleAuthor);
+            : await _identityService.GetUserDisplayNameAsync(visibleAuthor, userId);
         var supports = _context.SuggestionSupports.AsNoTracking().Where(s => s.SuggestionId == suggestion.Id);
         var history = await _context.SuggestionActivities.AsNoTracking()
             .Where(s => s.SuggestionId == suggestion.Id)

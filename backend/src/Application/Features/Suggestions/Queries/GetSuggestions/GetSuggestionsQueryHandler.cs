@@ -37,6 +37,7 @@ public class GetSuggestionsQueryHandler : IRequestHandler<GetSuggestionsQuery, L
             .Select(s => new
             {
                 s.Id,
+                s.RegistrationNumber,
                 s.Title,
                 s.Status,
                 s.Created,
@@ -59,15 +60,13 @@ public class GetSuggestionsQueryHandler : IRequestHandler<GetSuggestionsQuery, L
             .Where(d => departmentIds.Contains(d.Id))
             .ToDictionaryAsync(d => d.Id, d => d.Name, cancellationToken);
 
-        var authorNames = new Dictionary<string, string?>();
-        foreach (var authorId in rows.Select(s => s.CreatedBy).OfType<string>().Distinct())
-        {
-            authorNames[authorId] = await _identityService.GetUserDisplayNameAsync(authorId);
-        }
+        var authorNames = await _identityService.GetUserDisplayNamesAsync(
+            rows.Select(s => s.CreatedBy), userId, cancellationToken);
 
         return rows.Select(s => new SuggestionDto
         {
             Id = s.Id,
+            RegistrationNumber = s.RegistrationNumber,
             Title = s.Title,
             Status = s.Status,
             Created = s.Created,

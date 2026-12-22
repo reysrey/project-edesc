@@ -6,7 +6,8 @@ public class SearchSuggestionsQueryValidator : AbstractValidator<SearchSuggestio
 {
     public SearchSuggestionsQueryValidator()
     {
-        RuleFor(v => v.Search).MaximumLength(200);
+        // До 201 цифры после старого 200-значного номера, плюс префикс «№ ».
+        RuleFor(v => v.Search).MaximumLength(203);
         RuleFor(v => v.Status).IsInEnum();
         RuleFor(v => v.To).Must((query, to) => !query.From.HasValue || !to.HasValue || query.From <= to)
             .WithMessage("Дата окончания не может предшествовать дате начала.");

@@ -9,5 +9,4 @@ namespace KaizenBoard.Application.Features.Suggestions.Commands.ApproveByManager
 public class ApproveByManagerCommand: IRequest<Unit>
 {
     public Guid Id { get; set; }
-    public string RegNumber { get; set; } = string.Empty;
 }

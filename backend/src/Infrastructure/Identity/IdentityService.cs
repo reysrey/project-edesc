@@ -29,7 +29,7 @@ public class IdentityService : IIdentityService
         return user?.UserName;
     }
 
-    public async Task<string?> GetUserDisplayNameAsync(string userId)
+    public async Task<string?> GetUserDisplayNameAsync(string userId, string viewerId)
     {
         var user = await _userManager.FindByIdAsync(userId);
 
@@ -38,9 +38,25 @@ public class IdentityService : IIdentityService
             return null;
         }
 
-        // FullName заполняется в seed; при обычной регистрации остаётся пустым.
-        return string.IsNullOrWhiteSpace(user.FullName) ? user.UserName : user.FullName;
+        return DisplayName(user.FullName, user.Id == viewerId ? user.UserName : null);
     }
+
+    public async Task<Dictionary<string, string?>> GetUserDisplayNamesAsync(
+        IEnumerable<string?> userIds, string viewerId, CancellationToken cancellationToken)
+    {
+        var ids = userIds.OfType<string>().Distinct().ToArray();
+        if (ids.Length == 0) return [];
+
+        return await _userManager.Users.AsNoTracking()
+            .Where(user => ids.Contains(user.Id))
+            .Select(user => new { user.Id, user.FullName, OwnLogin = user.Id == viewerId ? user.UserName : null })
+            .ToDictionaryAsync(user => user.Id,
+                user => DisplayName(user.FullName, user.OwnLogin),
+                cancellationToken);
+    }
+
+    private static string? DisplayName(string fullName, string? ownLogin) =>
+        string.IsNullOrWhiteSpace(fullName) ? ownLogin : fullName;
 
     public async Task<(Result Result, string UserId)> CreateUserAsync(string userName, string password)
     {

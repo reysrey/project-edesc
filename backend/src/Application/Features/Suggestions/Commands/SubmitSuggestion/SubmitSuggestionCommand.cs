@@ -6,7 +6,8 @@ using KaizenBoard.Application.Common.Security;
 namespace KaizenBoard.Application.Features.Suggestions.Commands.SubmitSuggestion;
 
 [Authorize]
-public class SubmitSuggestionCommand: IRequest<Unit>
+public class SubmitSuggestionCommand : IRequest<string>
 {
     public Guid Id { get; set; }
+    public int? ExpectedSubmissionCount { get; init; }
 }

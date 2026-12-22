@@ -8,14 +8,30 @@ using KaizenBoard.Domain.Constants;
 using KaizenBoard.Domain.Enums;
 using KaizenBoard.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace KaizenBoard.Web.Endpoints;
 
-public class Users : IEndpointGroup
+public partial class Users : IEndpointGroup
 {
     public static void Map(RouteGroupBuilder groupBuilder)
     {
-        groupBuilder.MapIdentityApi<ApplicationUser>();
+        // Оставляем маршруты Identity, кроме регистрации без профиля и подразделения.
+        groupBuilder.MapIdentityApi<ApplicationUser>().Add(endpoint =>
+        {
+            if (endpoint is RouteEndpointBuilder route &&
+                route.RoutePattern.PathSegments[^1].Parts is [RoutePatternLiteralPart { Content: "register" }])
+            {
+                endpoint.Metadata.Add(new SuppressMatchingMetadata());
+                endpoint.Metadata.Add(new SuppressLinkGenerationMetadata());
+                endpoint.Metadata.Add(new ExcludeFromDescriptionAttribute());
+            }
+        });
+
+        groupBuilder.MapGet(GetRegistrationDepartments, "registration-departments").AllowAnonymous();
+        groupBuilder.MapPost(RegisterEmployee, "register").AllowAnonymous();
+        groupBuilder.MapPut(AssignModerator, "{id}/moderator")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.AdminL1));
 
         groupBuilder.MapPost(Logout, "logout").RequireAuthorization();
         groupBuilder.MapGet(GetCurrentUser, "me").RequireAuthorization();
@@ -71,7 +87,8 @@ public class Users : IEndpointGroup
             join suggestion in db.Suggestions on activity.SuggestionId equals suggestion.Id
             where activity.NotifyAuthor && suggestion.CreatedBy == userId
             orderby activity.OccurredAt descending, activity.Id
-            select new NotificationResponse(activity.Id, suggestion.Id, suggestion.Title, activity.ToStatus, activity.OccurredAt)
+            select new NotificationResponse(activity.Id, suggestion.Id, suggestion.Title,
+                suggestion.RegistrationNumber, activity.ToStatus, activity.OccurredAt)
         ).Take(20).ToListAsync(cancellationToken);
         return TypedResults.Ok(items);
     }
@@ -80,7 +97,8 @@ public class Users : IEndpointGroup
         string Id, string Email, string FullName, string Position, Guid? DepartmentId, string? DepartmentName, string[] Roles);
 
     public record NotificationResponse(
-        Guid Id, Guid SuggestionId, string Title, SuggestionStatus Status, DateTimeOffset OccurredAt);
+        Guid Id, Guid SuggestionId, string Title, string? RegistrationNumber,
+        SuggestionStatus Status, DateTimeOffset OccurredAt);
 
     public static async Task<Results<Ok<CurrentUserResponse>, UnauthorizedHttpResult>> GetCurrentUser(
     System.Security.Claims.ClaimsPrincipal principal,
@@ -91,12 +109,16 @@ public class Users : IEndpointGroup
 
         var roles = await userManager.GetRolesAsync(user);
 
-        // B03.5: Если у пользователя нет ролей (только зарегистрировался), выдаем базовую роль User
+        // Старые аккаунты могли быть созданы без базовой роли.
         if (roles.Count == 0)
         {
-            await userManager.AddToRoleAsync(user, KaizenBoard.Domain.Constants.Roles.User);
+            await userManager.AddToRoleAsync(user, Roles.User);
             roles = await userManager.GetRolesAsync(user);
         }
+
+        // Назначение могло завершиться между проверкой сессии и чтением ролей.
+        if (roles.Contains(Roles.AdminL2) && !principal.IsInRole(Roles.AdminL2))
+            return TypedResults.Unauthorized();
 
         return TypedResults.Ok(new CurrentUserResponse(
             user.Id, user.Email ?? string.Empty, user.FullName, user.Position,

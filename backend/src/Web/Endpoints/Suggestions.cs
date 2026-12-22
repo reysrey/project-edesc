@@ -100,17 +100,32 @@ public class Suggestions : IEndpointGroup
         return TypedResults.Ok(new UpdateSuggestionResponse(version));
     }
 
-    public static async Task<NoContent> SubmitSuggestion(ISender sender, Guid id)
+    public static async Task<Ok<SubmitSuggestionResponse>> SubmitSuggestion(
+        ISender sender, Guid id, HttpRequest request,
+        [FromHeader(Name = "X-Submission-Count")] int? submissionCount,
+        CancellationToken cancellationToken)
     {
-        await sender.Send(new SubmitSuggestionCommand { Id = id });
+        await RequireEmptyBody(request, cancellationToken);
+        var number = await sender.Send(new SubmitSuggestionCommand
+        {
+            Id = id, ExpectedSubmissionCount = submissionCount
+        }, cancellationToken);
+        return TypedResults.Ok(new SubmitSuggestionResponse(number));
+    }
+
+    public static async Task<NoContent> ApproveByManager(
+        ISender sender, Guid id, HttpRequest request, CancellationToken cancellationToken)
+    {
+        await RequireEmptyBody(request, cancellationToken);
+        await sender.Send(new ApproveByManagerCommand { Id = id }, cancellationToken);
         return TypedResults.NoContent();
     }
 
-    public static async Task<NoContent> ApproveByManager(ISender sender, Guid id, ApproveByManagerCommand command)
+    private static async Task RequireEmptyBody(HttpRequest request, CancellationToken cancellationToken)
     {
-        command.Id = id;
-        await sender.Send(command);
-        return TypedResults.NoContent();
+        if (request.ContentLength > 0 ||
+            (request.ContentLength is null && await request.Body.ReadAsync(new byte[1], cancellationToken) > 0))
+            throw new ArgumentException("Запрос должен быть без тела. Регистрационный номер назначает сервер.");
     }
 
     public static async Task<NoContent> ReturnByManager(ISender sender, Guid id, ReturnByManagerCommand command)
@@ -141,3 +156,4 @@ public class Suggestions : IEndpointGroup
 }
 
 public record UpdateSuggestionResponse(string Version);
+public record SubmitSuggestionResponse(string RegistrationNumber);

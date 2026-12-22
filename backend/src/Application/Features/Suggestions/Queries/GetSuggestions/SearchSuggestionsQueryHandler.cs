@@ -5,6 +5,7 @@ using KaizenBoard.Domain.Constants;
 using KaizenBoard.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using System.Text.RegularExpressions;
 
 namespace KaizenBoard.Application.Features.Suggestions.Queries.GetSuggestions;
 
@@ -58,14 +59,26 @@ public sealed class SearchSuggestionsQueryHandler
             _ => throw new ForbiddenAccessException(),
         };
 
-        // 3. Текстовый поиск
+        // 3. Явное «№» ограничивает поиск номером. Без него ищем также по тексту.
         if (!string.IsNullOrWhiteSpace(request.Search))
         {
             var term = request.Search.Trim();
+            var numberOnly = term.StartsWith('№');
+            var number = numberOnly ? term[1..].TrimStart() : term;
+            // У старых номеров встречаются пробелы по краям и после префикса.
+            // Пользовательский ввод сравниваем буквально, с учётом регистра.
+            const string spaces = "[\\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]";
+            // PostgreSQL regexp_replace заменяет только первое совпадение.
+            const string prefix = $"^{spaces}*№?{spaces}*";
+            const string suffix = $"{spaces}+$";
             query = query.Where(s =>
-                EF.Functions.Like(s.Title, $"%{term}%") ||
-                EF.Functions.Like(s.CurrentFlaws, $"%{term}%") ||
-                EF.Functions.Like(s.ProposedSolution, $"%{term}%"));
+                (number != "" && s.RegistrationNumber != null &&
+                    (s.RegistrationNumber == number ||
+                     Regex.Replace(Regex.Replace(s.RegistrationNumber, prefix, ""), suffix, "") == number)) ||
+                (!numberOnly && (
+                    s.Title.Contains(term) ||
+                    s.CurrentFlaws.Contains(term) ||
+                    s.ProposedSolution.Contains(term))));
         }
 
         // 4. Дополнительные фильтры
@@ -114,6 +127,7 @@ public sealed class SearchSuggestionsQueryHandler
             .Select(s => new
             {
                 s.Id,
+                s.RegistrationNumber,
                 s.Title,
                 s.Status,
                 s.Created,
@@ -128,17 +142,18 @@ public sealed class SearchSuggestionsQueryHandler
             })
             .ToListAsync(cancellationToken);
 
-        var isMineScope = request.Scope == "mine";
-        var authorName = isMineScope ? await _identityService.GetUserDisplayNameAsync(userId) : null;
+        var authorNames = await _identityService.GetUserDisplayNamesAsync(
+            rows.Select(s => s.CreatedBy), userId, cancellationToken);
 
         var items = rows.Select(s => new SuggestionDto
         {
             Id = s.Id,
+            RegistrationNumber = s.RegistrationNumber,
             Title = s.Title,
             Status = s.Status,
             Created = s.Created,
             CreatedBy = s.CreatedBy,
-            AuthorName = isMineScope ? authorName : s.CreatedBy,
+            AuthorName = s.CreatedBy is null ? null : authorNames.GetValueOrDefault(s.CreatedBy),
             TargetDepartmentId = s.TargetDepartmentId,
             DepartmentName = departments.GetValueOrDefault(s.TargetDepartmentId),
             ImprovementObject = s.ImprovementObject,

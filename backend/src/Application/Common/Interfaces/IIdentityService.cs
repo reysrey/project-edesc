@@ -6,8 +6,11 @@ public interface IIdentityService
 {
     Task<string?> GetUserNameAsync(string userId);
 
-    /// <summary>Человекочитаемое имя автора для карточки и списка.</summary>
-    Task<string?> GetUserDisplayNameAsync(string userId);
+    /// <summary>При отсутствии ФИО логин доступен только самому автору.</summary>
+    Task<string?> GetUserDisplayNameAsync(string userId, string viewerId);
+
+    Task<Dictionary<string, string?>> GetUserDisplayNamesAsync(
+        IEnumerable<string?> userIds, string viewerId, CancellationToken cancellationToken);
 
     Task<bool> IsInRoleAsync(string userId, string role);
 
