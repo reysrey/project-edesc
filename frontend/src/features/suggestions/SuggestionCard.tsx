@@ -1,5 +1,5 @@
 import type { Suggestion } from '../../shared/api/contracts'
-import { formatDate } from '../../shared/lib/format'
+import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
 import { Status } from './Status'
 import { SupportButton } from './SupportButton'
 
@@ -14,7 +14,11 @@ export function SuggestionCard({
     <article className="idea">
       <div className="idea-top">
         <div>
-          <div className="idea-num">ППУ · {suggestion.id.slice(-8)}</div>
+          {suggestion.registrationNumber && (
+            <div className="idea-num">
+              {formatRegistrationNumber(suggestion.registrationNumber)}
+            </div>
+          )}
           <h3>{suggestion.title}</h3>
         </div>
         <Status status={suggestion.status} />

@@ -3,9 +3,11 @@ import { empty, json, login, request } from './client'
 import {
   departmentSchema,
   employeeDirectorySchema,
+  registrationDepartmentSchema,
   serviceSettingsSchema,
   notificationSchema,
   profileSchema,
+  submissionResponseSchema,
   suggestionDetailsSchema,
   suggestionSchema,
   suggestionSearchSchema,
@@ -14,6 +16,7 @@ import {
 } from './contracts'
 import type {
   DepartmentInput,
+  RegistrationInput,
   ServiceSettings,
   SuggestionInput,
   SuggestionSearch,
@@ -25,6 +28,8 @@ export const api = {
   profile: (signal?: AbortSignal) => request('/Users/me', profileSchema, { signal }),
   employees: (params: URLSearchParams, signal?: AbortSignal) =>
     request(`/Users/directory?${params}`, employeeDirectorySchema, { signal }),
+  assignModerator: (id: string, departmentId: string) =>
+    request(`/Users/${encodeURIComponent(id)}/moderator`, empty, json('PUT', { departmentId })),
   notifications: (signal?: AbortSignal) =>
     request('/Users/notifications', z.array(notificationSchema), { signal }),
   serviceSettings: (signal?: AbortSignal) =>
@@ -32,8 +37,9 @@ export const api = {
   updateServiceSettings: (body: ServiceSettings) =>
     request('/ServiceSettings/', serviceSettingsSchema, json('PUT', body)),
   login,
-  register: (email: string, password: string) =>
-    request('/Users/register', empty, json('POST', { email, password })),
+  registrationDepartments: (signal?: AbortSignal) =>
+    request('/Users/registration-departments', z.array(registrationDepartmentSchema), { signal }),
+  register: (body: RegistrationInput) => request('/Users/register', empty, json('POST', body)),
   forgotPassword: (email: string) =>
     request('/Users/forgotPassword', empty, json('POST', { email })),
   resetPassword: (email: string, resetCode: string, newPassword: string) =>
@@ -64,9 +70,12 @@ export const api = {
     }),
   updateSuggestion: (id: string, body: UpdateSuggestionInput) =>
     request(`/Suggestions/${id}`, updateSuggestionResponseSchema, json('PUT', body)),
-  submitSuggestion: (id: string) => request(`/Suggestions/${id}/submit`, empty, json('POST')),
-  approveSuggestion: (id: string, regNumber: string) =>
-    request(`/Suggestions/${id}/approve`, empty, json('POST', { regNumber })),
+  submitSuggestion: (id: string, submissionCount: number) =>
+    request(`/Suggestions/${id}/submit`, submissionResponseSchema, {
+      method: 'POST',
+      headers: { 'X-Submission-Count': String(submissionCount) },
+    }),
+  approveSuggestion: (id: string) => request(`/Suggestions/${id}/approve`, empty, json('POST')),
   returnSuggestion: (id: string, reason: string) =>
     request(`/Suggestions/${id}/return`, empty, json('POST', { reason })),
   commissionDecision: (

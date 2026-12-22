@@ -6,7 +6,7 @@ import { statuses } from '../../shared/api/contracts'
 import { api } from '../../shared/api/resources'
 import { roleOf, isLeader } from '../auth/roles'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
-import { formatDate, formatCount } from '../../shared/lib/format'
+import { formatDate, formatCount, formatRegistrationNumber } from '../../shared/lib/format'
 import { Status } from './Status'
 import { statusConfig, suggestionsKey, useServiceSettings, useSuggestions } from './model'
 import { filterSuggestions, inQueue, queues } from './queues'
@@ -44,7 +44,7 @@ export function SuggestionsPage({
     : 1
   const mineFilters: SuggestionSearch = {
     scope: 'mine',
-    search: search.trim().slice(0, 200),
+    search: search.trim().slice(0, 203),
     status: statuses.find((value) => value === status),
     sort:
       sort === 'oldest'
@@ -151,8 +151,10 @@ export function SuggestionsPage({
           <input
             aria-label="Поиск предложений"
             type="search"
-            placeholder={mine ? 'Название, проблема или решение…' : 'Поиск по номеру или названию…'}
-            maxLength={mine ? 200 : undefined}
+            placeholder={
+              mine ? 'Номер, название, проблема или решение…' : 'Поиск по номеру или названию…'
+            }
+            maxLength={mine ? 203 : undefined}
             value={search}
             onChange={(e) => update('q', e.target.value)}
           />
@@ -263,7 +265,11 @@ export function SuggestionsPage({
               {list.map((s) => (
                 <div className="suggestion-row" key={s.id}>
                   <div>
-                    <div className="idea-num">ППУ · {s.id.slice(-8)}</div>
+                    {s.registrationNumber && (
+                      <div className="idea-num">
+                        {formatRegistrationNumber(s.registrationNumber)}
+                      </div>
+                    )}
                     <h3>{s.title}</h3>
                   </div>
                   <span className="idea-author">{formatDate(s.created)}</span>
@@ -306,7 +312,7 @@ export function SuggestionsPage({
           </nav>
         </>
       )}
-      {create && <SuggestionForm onClose={() => setCreate(false)} />}
+      <SuggestionForm open={create} onClose={() => setCreate(false)} />
     </>
   )
 }

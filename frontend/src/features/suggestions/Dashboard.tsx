@@ -4,7 +4,7 @@ import { Link, useLocation, useOutletContext } from 'react-router-dom'
 import type { Profile, Template } from '../../shared/api/contracts'
 import { api } from '../../shared/api/resources'
 import { Empty, ErrorMessage, Loading } from '../../shared/ui/Feedback'
-import { formatDate } from '../../shared/lib/format'
+import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
 import { SuggestionForm } from './SuggestionForm'
 import { SuggestionsPage } from './SuggestionsPage'
 import { Icon } from '../../shared/ui/Icon'
@@ -73,7 +73,11 @@ export function Dashboard() {
                 >
                   <div>
                     <b>{notification.title}</b>
-                    <small>{formatDate(notification.occurredAt)}</small>
+                    <small>
+                      {notification.registrationNumber &&
+                        `${formatRegistrationNumber(notification.registrationNumber)} · `}
+                      {formatDate(notification.occurredAt)}
+                    </small>
                   </div>
                   <span>{statusConfig[notification.status].label}</span>
                 </Link>
@@ -141,7 +145,7 @@ export function Dashboard() {
       <section className="section" id="my-suggestions" aria-labelledby="my-suggestions-title">
         <SuggestionsPage embedded mine />
       </section>
-      {form && <SuggestionForm template={form.template} onClose={() => setForm(undefined)} />}
+      <SuggestionForm open={!!form} template={form?.template} onClose={() => setForm(undefined)} />
     </>
   )
 }

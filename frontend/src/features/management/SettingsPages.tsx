@@ -3,10 +3,12 @@ import { useOutletContext } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../shared/api/resources'
 import { ApiError } from '../../shared/api/client'
-import type { Profile, ServiceSettings } from '../../shared/api/contracts'
+import type { Department, Employee, Profile, ServiceSettings } from '../../shared/api/contracts'
+import { DepartmentSelect } from '../../shared/ui/DepartmentSelect'
+import { Modal } from '../../shared/ui/Modal'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
 import { Unavailable } from '../../shared/ui/Unavailable'
-import { roleLabels, roleOf } from '../auth/roles'
+import { isLeader, roleLabels, roleOf } from '../auth/roles'
 import { Brand } from '../../app/Theme'
 import { onColor, readableColor } from '../../shared/lib/colors'
 import { serviceSettingsKey, suggestionsKey, useServiceSettings } from '../suggestions/model'
@@ -17,6 +19,8 @@ export function UsersPage() {
   const [department, setDepartment] = useState('')
   const [role, setRole] = useState('')
   const [page, setPage] = useState(1)
+  const [candidate, setCandidate] = useState<Employee>()
+  const [notice, setNotice] = useState('')
   const departments = useQuery({
     queryKey: ['departments'],
     queryFn: ({ signal }) => api.departments(signal),
@@ -36,6 +40,11 @@ export function UsersPage() {
   return (
     <>
       <PageHead title="Пользователи" subtitle="Учётные записи, роли и подразделения." />
+      {notice && (
+        <p className="success-message assignment-notice" role="status">
+          {notice}
+        </p>
+      )}
       <div className="toolbar">
         <input
           type="search"
@@ -98,11 +107,36 @@ export function UsersPage() {
               </div>
               <span>{user.departmentName || 'Подразделение не указано'}</span>
               <span className="status st-ok">{roleLabels[roleOf(user)]}</span>
+              {isLeader(profile) &&
+                user.id !== profile.id &&
+                user.roles.length === 1 &&
+                user.roles[0] === 'User' && (
+                  <button
+                    className="btn btn-line"
+                    onClick={() => {
+                      setNotice('')
+                      setCandidate(user)
+                    }}
+                  >
+                    Назначить модератором
+                  </button>
+                )}
             </article>
           ))}
         </div>
       ) : (
         <Empty title="Пользователи не найдены" />
+      )}
+      {candidate && (
+        <ModeratorForm
+          user={candidate}
+          onClose={() => setCandidate(undefined)}
+          onAssigned={(message) => {
+            setNotice(message)
+            setCandidate(undefined)
+            setPage(1)
+          }}
+        />
       )}
       {(page > 1 || pages > 1) && (
         <nav className="pagination" aria-label="Страницы пользователей">
@@ -124,6 +158,104 @@ export function UsersPage() {
         </nav>
       )}
     </>
+  )
+}
+function ModeratorForm({
+  user,
+  onClose,
+  onAssigned,
+}: {
+  user: Employee
+  onClose: () => void
+  onAssigned: (message: string) => void
+}) {
+  const client = useQueryClient()
+  const [departmentId, setDepartmentId] = useState('')
+  const departments = useQuery({
+    queryKey: ['departments'],
+    queryFn: ({ signal }) => api.departments(signal),
+    staleTime: 0,
+  })
+  const selected = departments.data?.find((item) => item.id === departmentId)
+  const assignment = useMutation({
+    mutationFn: (department: Department) => api.assignModerator(user.id, department.id),
+    onSuccess: async (_, department) => {
+      await client.invalidateQueries({ queryKey: ['employees'] })
+      onAssigned(
+        `Модератор подразделения «${department.name}» — ${user.fullName || user.email}. Сотруднику нужно войти заново.`,
+      )
+    },
+    onError: (error) => {
+      if (!(error instanceof ApiError)) return
+      if (error.status === 400) {
+        setDepartmentId('')
+        void departments.refetch()
+      }
+      if (error.status === 404 || error.status === 409) {
+        void client.invalidateQueries({ queryKey: ['employees'] })
+      }
+    },
+  })
+  const userChanged =
+    assignment.error instanceof ApiError &&
+    (assignment.error.status === 404 || assignment.error.status === 409)
+  const canAssign = selected && !departments.error && !departments.isFetching && !userChanged
+  return (
+    <Modal title="Назначить модератором" busy={assignment.isPending} onClose={onClose}>
+      <form
+        className="moderator-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (canAssign && !assignment.isPending) assignment.mutate(selected)
+        }}
+      >
+        <fieldset disabled={assignment.isPending}>
+          <div className="field">
+            <b>{user.fullName || user.email}</b>
+            {user.fullName && <p className="file-hint">{user.email}</p>}
+            <p className="file-hint">
+              Текущее подразделение: {user.departmentName || 'не указано'}
+            </p>
+          </div>
+          {!userChanged && (
+            <DepartmentSelect
+              query={departments}
+              value={departmentId}
+              onChange={(id) => {
+                setDepartmentId(id)
+                assignment.reset()
+              }}
+            />
+          )}
+          {!userChanged && selected && selected.id !== user.departmentId && (
+            <p className="preview-form-note" role="status">
+              Подразделение сотрудника в профиле изменится на «{selected.name}».
+            </p>
+          )}
+          <p>
+            Роль сотрудника сменится на роль модератора выбранного подразделения. Все его текущие
+            сеансы завершатся. Потребуется повторный вход.
+          </p>
+          <ErrorMessage
+            error={
+              userChanged
+                ? new Error(
+                    'Не удалось назначить модератора. Закройте окно и проверьте актуальную роль сотрудника в списке.',
+                  )
+                : assignment.error
+            }
+          />
+          <div className="form-actions">
+            <button type="button" className="btn btn-light" onClick={onClose}>
+              Отмена
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={!canAssign}>
+              {assignment.isPending ? 'Назначаем…' : 'Подтвердить назначение'}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </Modal>
   )
 }
 const formFields = [

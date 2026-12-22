@@ -6,6 +6,9 @@ export function formatDate(value: string) {
         date,
       )
 }
+export function formatRegistrationNumber(value: string) {
+  return `№ ${value.trim().replace(/^№\s*/, '')}`
+}
 export function csvCell(value: string) {
   // Prevent formula execution when a downloaded CSV is opened in a spreadsheet.
   return `"${(/^[\s]*[=+\-@\t\r]/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`

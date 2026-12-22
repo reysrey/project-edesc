@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../../shared/api/resources'
 import { ApiError } from '../../shared/api/client'
 import { ErrorMessage, Loading } from '../../shared/ui/Feedback'
+import { DepartmentSelect } from '../../shared/ui/DepartmentSelect'
 import { Brand, ThemeToggle } from '../../app/Theme'
 import { sessionKey, useSession } from './session'
 import { isSuggestionPath } from '../suggestions/navigation'
@@ -14,6 +15,9 @@ export function AuthPage() {
   const [params] = useSearchParams()
   const [mode, setMode] = useState<Mode>(params.has('resetCode') ? 'reset' : 'login')
   const [email, setEmail] = useState(params.get('email') ?? '')
+  const [fullName, setFullName] = useState('')
+  const [position, setPosition] = useState('')
+  const [departmentId, setDepartmentId] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [code, setCode] = useState(params.get('resetCode') ?? '')
@@ -21,6 +25,17 @@ export function AuthPage() {
   const [notice, setNotice] = useState('')
   const [validation, setValidation] = useState('')
   const session = useSession()
+  const departments = useQuery({
+    queryKey: ['registration-departments'],
+    queryFn: ({ signal }) => api.registrationDepartments(signal),
+    enabled: mode === 'register' && !session.isPending && !session.data,
+    staleTime: 0,
+    retry: false,
+  })
+  const canRegister =
+    !departments.error &&
+    !departments.isFetching &&
+    departments.data?.some((item) => item.id === departmentId)
   const client = useQueryClient()
   const navigate = useNavigate()
   const { state } = useLocation()
@@ -29,7 +44,13 @@ export function AuthPage() {
   const mutation = useMutation({
     mutationFn: async () => {
       if (mode === 'register') {
-        await api.register(email.trim(), password)
+        await api.register({
+          email: email.trim(),
+          password,
+          fullName: fullName.trim(),
+          position: position.trim(),
+          departmentId,
+        })
         return
       }
       if (mode === 'forgot') {
@@ -43,6 +64,16 @@ export function AuthPage() {
       await api.login(email.trim(), password)
       return await api.profile()
     },
+    onError: (error) => {
+      if (
+        mode === 'register' &&
+        error instanceof ApiError &&
+        Object.keys(error.fields).some((field) => field.toLowerCase() === 'departmentid')
+      ) {
+        setDepartmentId('')
+        void departments.refetch()
+      }
+    },
     onSuccess: (profile) => {
       setPassword('')
       setConfirm('')
@@ -50,6 +81,9 @@ export function AuthPage() {
         client.setQueryData(sessionKey, profile)
         navigate(afterLogin, { replace: true })
       } else {
+        setFullName('')
+        setPosition('')
+        setDepartmentId('')
         setNotice(
           mode === 'register'
             ? 'Аккаунт создан. Теперь войдите с вашей почтой и паролем.'
@@ -64,9 +98,11 @@ export function AuthPage() {
   if (session.isPending) return <Loading />
   if (session.data) return <Navigate to={afterLogin} replace />
   function switchMode(next: Mode) {
+    if (mutation.isPending) return
     setMode(next)
     setNotice('')
     setValidation('')
+    setDepartmentId('')
     mutation.reset()
   }
   return (
@@ -122,6 +158,22 @@ export function AuthPage() {
             onSubmit={(e) => {
               e.preventDefault()
               setValidation('')
+              if (mode === 'register') {
+                if (!canRegister) return
+                if (
+                  fullName
+                    .trim()
+                    .split(' ')
+                    .filter((part) => /\p{L}/u.test(part)).length < 2
+                ) {
+                  setValidation('Укажите фамилию и имя. Отчество добавьте при наличии.')
+                  return
+                }
+                if (!position.trim()) {
+                  setValidation('Укажите должность.')
+                  return
+                }
+              }
               if ((mode === 'register' || mode === 'reset') && password !== confirm) {
                 setValidation('Пароли не совпадают.')
                 return
@@ -135,6 +187,7 @@ export function AuthPage() {
                 <input
                   id="email"
                   type="email"
+                  maxLength={mode === 'register' ? 256 : undefined}
                   autoComplete="username"
                   placeholder="name@company.ru"
                   value={email}
@@ -142,6 +195,44 @@ export function AuthPage() {
                   required
                 />
               </div>
+              {mode === 'register' && (
+                <>
+                  <div className="field">
+                    <label htmlFor="full-name">ФИО</label>
+                    <input
+                      id="full-name"
+                      autoComplete="name"
+                      aria-describedby="name-hint"
+                      required
+                      maxLength={200}
+                      value={fullName}
+                      onChange={(event) => setFullName(event.target.value)}
+                    />
+                    <small id="name-hint" className="file-hint">
+                      Фамилия, имя и отчество при наличии.
+                    </small>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="position">Должность</label>
+                    <input
+                      id="position"
+                      autoComplete="organization-title"
+                      required
+                      maxLength={200}
+                      value={position}
+                      onChange={(event) => setPosition(event.target.value)}
+                    />
+                  </div>
+                  <DepartmentSelect
+                    query={departments}
+                    value={departmentId}
+                    onChange={(id) => {
+                      setDepartmentId(id)
+                      mutation.reset()
+                    }}
+                  />
+                </>
+              )}
               {mode === 'reset' && (
                 <div className="field">
                   <label htmlFor="code">Код восстановления из письма</label>
@@ -204,7 +295,11 @@ export function AuthPage() {
                       : mutation.error
                 }
               />
-              <button className="btn btn-primary btn-wide" type="submit">
+              <button
+                className="btn btn-primary btn-wide"
+                type="submit"
+                disabled={mode === 'register' && !canRegister}
+              >
                 {mutation.isPending
                   ? 'Подождите…'
                   : {

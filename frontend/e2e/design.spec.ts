@@ -92,6 +92,7 @@ async function app(page: Page, leader = false) {
                 ].map((status, i) => ({
                   id: `22222222-2222-4222-8222-${String(i).padStart(12, '0')}`,
                   title: `Предложение ${i}`,
+                  registrationNumber: status === 'Draft' ? null : String(i),
                   status,
                   created: '2026-11-23T10:00:00Z',
                 }))

@@ -10,6 +10,11 @@ import type { Suggestion } from '../../shared/api/contracts'
 
 const columns = [
   { key: 'id', label: 'ID', value: (s: Suggestion) => s.id },
+  {
+    key: 'registrationNumber',
+    label: 'Регистрационный номер',
+    value: (s: Suggestion) => s.registrationNumber ?? '',
+  },
   { key: 'title', label: 'Название', value: (s: Suggestion) => s.title },
   { key: 'status', label: 'Статус', value: (s: Suggestion) => statusConfig[s.status].label },
   { key: 'created', label: 'Дата', value: (s: Suggestion) => formatDate(s.created) },

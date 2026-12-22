@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { statuses } from '../../shared/api/contracts'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
 import { Unavailable } from '../../shared/ui/Unavailable'
-import { formatDate } from '../../shared/lib/format'
+import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
 import { useSuggestions, statusConfig } from '../suggestions/model'
 import { Status } from '../suggestions/Status'
 import { useOpenSuggestion } from '../suggestions/navigation'
@@ -85,7 +85,11 @@ export function OverviewPage() {
                 <div className="my-item" key={s.id}>
                   <div>
                     <b>{s.title}</b>
-                    <small>{formatDate(s.created)}</small>
+                    <small>
+                      {s.registrationNumber &&
+                        `${formatRegistrationNumber(s.registrationNumber)} · `}
+                      {formatDate(s.created)}
+                    </small>
                   </div>
                   <Status status={s.status} />
                   <button className="btn btn-light" onClick={() => openSuggestion(s.id)}>
@@ -159,7 +163,11 @@ export function EffectivenessPage() {
                   <div className="my-item" key={s.id}>
                     <div>
                       <b>{s.title}</b>
-                      <small>{formatDate(s.created)}</small>
+                      <small>
+                        {s.registrationNumber &&
+                          `${formatRegistrationNumber(s.registrationNumber)} · `}
+                        {formatDate(s.created)}
+                      </small>
                     </div>
                     <Status status={s.status} />
                     <button className="btn btn-light" onClick={() => openSuggestion(s.id)}>

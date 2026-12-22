@@ -9,6 +9,7 @@ import type {
   Template,
 } from '../../shared/api/contracts'
 import { ErrorMessage, Loading } from '../../shared/ui/Feedback'
+import { formatRegistrationNumber } from '../../shared/lib/format'
 import { Modal } from '../../shared/ui/Modal'
 import { suggestionKey, suggestionsKey, useServiceSettings } from './model'
 import { Unavailable } from '../../shared/ui/Unavailable'
@@ -23,15 +24,48 @@ import {
   writeSuggestionSession,
 } from './workflow'
 
-export function SuggestionForm({
-  template,
-  idea,
-  onClose,
-}: {
+type FormProps = {
   template?: Template
   idea?: SuggestionDetails
-  onClose: () => void
-}) {
+  onClose: (number?: string) => void
+}
+
+export function SuggestionForm({ open = true, onClose, ...props }: FormProps & { open?: boolean }) {
+  const [receipt, setReceipt] = useState<string>()
+  useEffect(() => {
+    if (!receipt) return
+    const timer = window.setTimeout(() => setReceipt(undefined), 12_000)
+    return () => window.clearTimeout(timer)
+  }, [receipt])
+  if (open)
+    return (
+      <SuggestionEditor
+        {...props}
+        onClose={(number) => {
+          setReceipt(number)
+          onClose()
+        }}
+      />
+    )
+  if (!receipt) return null
+  return (
+    <div className="toast show submission-receipt">
+      <span role="status">
+        Подача подтверждена. Номер предложения — {formatRegistrationNumber(receipt)}.
+      </span>
+      <button
+        type="button"
+        className="toast-close"
+        aria-label="Закрыть уведомление"
+        onClick={() => setReceipt(undefined)}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+function SuggestionEditor({ template, idea, onClose }: FormProps) {
   const client = useQueryClient()
   const { data: profile } = useSession()
   const userId = profile!.id
@@ -119,13 +153,13 @@ export function SuggestionForm({
       }
       if (submit) {
         rememberDraftForSubmission(userId, id, composeKey)
-        await submitWithRecovery(userId, id)
+        return submitWithRecovery(userId, id)
       }
     },
-    onSuccess: async () => {
+    onSuccess: async (registrationNumber) => {
       if (!idea) writeSuggestionSession(composeKey)
       await client.invalidateQueries({ queryKey: suggestionsKey })
-      onClose()
+      onClose(registrationNumber)
     },
   })
   const conflict = !!idea && mutation.error instanceof ApiError && mutation.error.status === 409
@@ -163,7 +197,7 @@ export function SuggestionForm({
             ? `Идея по шаблону «${template.title}»`
             : 'Новое предложение'
       }
-      onClose={onClose}
+      onClose={() => onClose()}
       busy={busy}
     >
       {departments.isPending ? (
@@ -410,7 +444,12 @@ export function SuggestionForm({
             <ErrorMessage error={mutation.error} />
           )}
           <div className="form-actions">
-            <button type="button" className="btn btn-light" disabled={busy} onClick={onClose}>
+            <button
+              type="button"
+              className="btn btn-light"
+              disabled={busy}
+              onClick={() => onClose()}
+            >
               Закрыть
             </button>
             <button

@@ -13,6 +13,7 @@ export const statuses = [
 ] as const
 export const suggestionSchema = z.object({
   id: z.string().uuid(),
+  registrationNumber: z.string().nullable(),
   title: z.string(),
   status: z.enum(statuses),
   created: z.string(),
@@ -37,6 +38,7 @@ export const suggestionSearchSchema = z.object({
 })
 const suggestionVersionSchema = z.string().length(64)
 export const updateSuggestionResponseSchema = z.object({ version: suggestionVersionSchema })
+export const submissionResponseSchema = z.object({ registrationNumber: z.string().trim().min(1) })
 export const suggestionDetailsSchema = suggestionListItemSchema
   .omit({ shortDescription: true })
   .extend({
@@ -47,7 +49,6 @@ export const suggestionDetailsSchema = suggestionListItemSchema
     templateId: z.string().uuid().nullable(),
     templateName: z.string().nullable(),
     templateIsActive: z.boolean().nullable(),
-    registrationNumber: z.string().nullable(),
     commissionNote: z.string().nullable(),
     version: suggestionVersionSchema,
     submissionCount: z.number().int().nonnegative(),
@@ -67,6 +68,7 @@ export const departmentSchema = z.object({
   headUserId: z.string().nullable(),
   employeesCount: z.number().int().nonnegative(),
 })
+export const registrationDepartmentSchema = departmentSchema.pick({ id: true, name: true })
 export const templateSchema = z.object({
   id: z.string().uuid(),
   type: z.enum(['Template', 'Bottleneck']),
@@ -98,6 +100,7 @@ export const serviceSettingsSchema = z.object({
 export const notificationSchema = z.object({
   id: z.string().uuid(),
   suggestionId: z.string().uuid(),
+  registrationNumber: z.string().nullable(),
   title: z.string(),
   status: z.enum(statuses),
   occurredAt: z.string(),
@@ -107,6 +110,11 @@ export type SuggestionDetails = z.infer<typeof suggestionDetailsSchema>
 export type Department = z.infer<typeof departmentSchema>
 export type Template = z.infer<typeof templateSchema>
 export type Profile = z.infer<typeof profileSchema>
+export type Employee = z.infer<typeof employeeDirectorySchema>['items'][number]
+export type RegistrationInput = Pick<Profile, 'email' | 'fullName' | 'position'> & {
+  departmentId: string
+  password: string
+}
 export type ServiceSettings = z.infer<typeof serviceSettingsSchema>
 export type SuggestionInput = {
   title: string

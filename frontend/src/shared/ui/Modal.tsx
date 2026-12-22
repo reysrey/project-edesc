@@ -37,8 +37,17 @@ export function Modal({
         previous?.isConnected && previous !== document.body
           ? previous
           : document.getElementById('main')
-      target?.focus({ preventScroll: true })
-      window.scrollTo({ ...scrollPosition, behavior: 'instant' })
+      const restorePosition = () => {
+        target?.focus({ preventScroll: true })
+        window.scrollTo({ ...scrollPosition, behavior: 'instant' })
+      }
+      restorePosition()
+      // On Back the browser can jump to the fragment after React closes the dialog.
+      if (window.location.hash && previous?.isConnected) {
+        requestAnimationFrame(() => {
+          if (previous.isConnected && !document.querySelector('dialog[open]')) restorePosition()
+        })
+      }
     }
   }, [])
   return (

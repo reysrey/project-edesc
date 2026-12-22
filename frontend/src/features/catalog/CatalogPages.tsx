@@ -152,18 +152,9 @@ function DepartmentForm({ department, onClose }: { department?: Department; onCl
               onChange={(e) => setForm({ ...form, employeesCount: Number(e.target.value) })}
             />
           </div>
-          <div className="field">
-            <label htmlFor="department-head">Модератор подразделения</label>
-            <input
-              id="department-head"
-              value={form.headUserId ?? 'Назначение пока недоступно'}
-              readOnly
-              disabled
-            />
-            <small className="file-hint">
-              Выбор сотрудника станет доступен после подключения списка пользователей.
-            </small>
-          </div>
+          <p className="file-hint">
+            Чтобы назначить модератора, выберите сотрудника в разделе «Пользователи».
+          </p>
           <ErrorMessage error={mutation.error} />
           <div className="form-actions">
             <button type="button" className="btn btn-light" onClick={onClose}>
@@ -269,7 +260,7 @@ export function TemplatesPage() {
         </div>
       )}
       {edit && <TemplateForm template={edit.template} onClose={() => setEdit(undefined)} />}
-      {idea && <SuggestionForm template={idea} onClose={() => setIdea(undefined)} />}
+      <SuggestionForm open={!!idea} template={idea} onClose={() => setIdea(undefined)} />
       {archive && (
         <ConfirmAction
           title="Архивировать шаблон?"

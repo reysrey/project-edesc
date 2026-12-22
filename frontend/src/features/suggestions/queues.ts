@@ -21,7 +21,9 @@ export function inQueue(suggestion: Suggestion, queue: Queue) {
   return allowed === null || allowed.includes(suggestion.status)
 }
 export function filterSuggestions(data: Suggestion[], params: URLSearchParams, queue: Queue) {
-  const search = (params.get('q') ?? '').trim().toLocaleLowerCase('ru')
+  const search = (params.get('q') ?? '').trim()
+  const number = search.replace(/^№\s*/, '')
+  const text = search.toLocaleLowerCase('ru')
   const status = params.get('status') ?? ''
   const sort = params.get('sort') ?? 'newest'
   return data
@@ -29,7 +31,9 @@ export function filterSuggestions(data: Suggestion[], params: URLSearchParams, q
       (s) =>
         inQueue(s, queue) &&
         (!status || s.status === status) &&
-        (!search || `${s.title} ${s.id}`.toLocaleLowerCase('ru').includes(search)),
+        (!search ||
+          (!search.startsWith('№') && s.title.toLocaleLowerCase('ru').includes(text)) ||
+          (number && s.registrationNumber?.trim().replace(/^№\s*/, '') === number)),
     )
     .sort((a, b) => {
       if (sort === 'title') return a.title.localeCompare(b.title, 'ru')

@@ -23,6 +23,7 @@ async function server(
     notifications?: {
       id: string
       suggestionId: string
+      registrationNumber: string | null
       title: string
       status: string
       occurredAt: string
@@ -30,7 +31,7 @@ async function server(
   } = {},
 ) {
   let signedIn = options.signedIn ?? true
-  const calls: { method: string; path: string; body: unknown; key?: string }[] = []
+  const calls: { method: string; path: string; body: unknown; key?: string; count?: string }[] = []
   const seed: SuggestionDetails = {
     id: suggestionId,
     title: 'Единый чек-лист смены',
@@ -48,7 +49,7 @@ async function server(
     templateId: null,
     templateName: null,
     templateIsActive: null,
-    registrationNumber: null,
+    registrationNumber: '№ ППУ-0042',
     commissionNote: null,
     allowedActions: [],
     version: version(1),
@@ -63,6 +64,8 @@ async function server(
       ...seed,
       id: otherDraftId,
       status: 'Draft',
+      registrationNumber: null,
+      submissionCount: 0,
       title: 'Чужой черновик',
     } satisfies SuggestionDetails,
   ]
@@ -100,7 +103,8 @@ async function server(
       const method = request.method()
       const body = request.postData() ? request.postDataJSON() : undefined
       const key = request.headers()['idempotency-key']
-      calls.push({ method, path, body, key })
+      const count = request.headers()['x-submission-count']
+      calls.push({ method, path, body, key, count })
       const send = (data: unknown, status = 200) =>
         route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
       if (path === '/api/Users/me')
@@ -119,6 +123,8 @@ async function server(
         signedIn = true
         return route.fulfill({ status: 200, body: '' })
       }
+      if (path === '/api/Users/registration-departments')
+        return send([{ id: departmentId, name: 'Производство' }])
       if (
         path === '/api/Users/register' ||
         path === '/api/Users/forgotPassword' ||
@@ -192,7 +198,9 @@ async function server(
           (item) =>
             item.isMine &&
             (!status || item.status === status) &&
-            [item.title, item.currentFlaws, item.proposedSolution].join(' ').includes(term),
+            ((!term.startsWith('№') &&
+              [item.title, item.currentFlaws, item.proposedSolution].join(' ').includes(term)) ||
+              item.registrationNumber === term.replace(/^№\s*/, '')),
         )
         return send({
           items: items
@@ -210,6 +218,7 @@ async function server(
           ...body,
           id: createdId,
           status: 'Draft',
+          registrationNumber: null,
           created: '2026-11-23T12:00:00Z',
           createdBy: 'user-1',
           authorName: 'Анна Иванова',
@@ -254,9 +263,11 @@ async function server(
       }
       if (idea && path.endsWith('/submit')) {
         submitAttempts++
+        if (count !== String(idea.submissionCount) || body !== undefined) return send({}, 400)
         if (options.failSubmit && submitAttempts === 1)
           return send({ detail: 'Временная ошибка отправки' }, 409)
         idea.status = 'Submitted'
+        idea.registrationNumber ??= '41'
         idea.submissionCount++
         idea.version = version(nextVersion++)
         if (options.loseSubmitResponse && submitAttempts === 1) {
@@ -265,12 +276,12 @@ async function server(
           loseNextDetailResponse = true
           return route.abort('failed')
         }
-        return route.fulfill({ status: 204 })
+        return send({ registrationNumber: idea.registrationNumber })
       }
       if (idea && (path.endsWith('/approve') || path.endsWith('/return'))) {
+        if (path.endsWith('/approve') && body !== undefined) return send({}, 400)
         idea.status = path.endsWith('/approve') ? 'InCommission' : 'ReturnedByManager'
-        idea.registrationNumber = body.regNumber ?? null
-        idea.commissionNote = body.reason ?? null
+        idea.commissionNote = body?.reason ?? null
         idea.version = version(nextVersion++)
         return route.fulfill({ status: 204 })
       }
@@ -307,20 +318,244 @@ test('cookie login keeps its tab session through reload and logs out', async ({ 
   expect(await page.evaluate(() => Object.keys(localStorage))).not.toContain('accessToken')
 })
 
-test('registration checks password confirmation before calling API', async ({ page }) => {
+test('registration validates an employee profile and sends only the chosen department and profile', async ({
+  page,
+}) => {
   const calls = await server(page, { signedIn: false })
   await page.goto('/login')
+  await expect(page.getByLabel('ФИО')).toHaveCount(0)
   await page.getByRole('button', { name: 'Создать аккаунт', exact: true }).click()
   await page.getByLabel('Рабочая почта').fill('new@company.ru')
+  await page.getByLabel('ФИО').fill('Иванов')
+  await page.getByLabel('Должность').fill('   ')
+  const submit = page.getByRole('button', { name: 'Создать аккаунт →' })
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('Подразделение').selectOption(departmentId)
   await page.getByLabel('Пароль', { exact: true }).fill('NewPassword123!')
   await page.getByLabel('Повторите пароль').fill('Different123!')
-  await page.getByRole('button', { name: 'Создать аккаунт →' }).click()
+  await submit.click()
+  await expect(page.getByRole('alert')).toContainText('фамилию и имя')
+  await page.getByLabel('ФИО').fill('  Иванов Николай  ')
+  await submit.click()
+  await expect(page.getByRole('alert')).toContainText('должность')
+  await page.getByLabel('Должность').fill('  Инженер  ')
+  await submit.click()
   await expect(page.getByRole('alert')).toHaveText('Пароли не совпадают.')
   expect(calls.some((c) => c.path.endsWith('/register'))).toBe(false)
   await page.getByLabel('Повторите пароль').fill('NewPassword123!')
-  await page.getByRole('button', { name: 'Создать аккаунт →' }).click()
+  await submit.click()
+  await expect(page.getByRole('status')).toContainText('Аккаунт создан')
+  expect(calls.some((c) => c.path === '/api/Departments/')).toBe(false)
+  expect(calls.filter((c) => c.method === 'POST')).toEqual([
+    {
+      method: 'POST',
+      path: '/api/Users/register',
+      body: {
+        email: 'new@company.ru',
+        password: 'NewPassword123!',
+        fullName: 'Иванов Николай',
+        position: 'Инженер',
+        departmentId,
+      },
+    },
+  ])
+})
+
+test('registration recovers from failed, empty and stale department lists', async ({ page }) => {
+  await server(page, { signedIn: false })
+  let state = 'failed'
+  await page.route('**/api/Users/registration-departments', (route) => {
+    if (state === 'failed') return route.fulfill({ status: 500, json: {} })
+    if (state === 'empty') return route.fulfill({ json: [] })
+    return route.fulfill({
+      json: [
+        state === 'stale'
+          ? { id: departmentId, name: 'Производство' }
+          : { id: templateId, name: 'Логистика' },
+      ],
+    })
+  })
+  await page.route('**/api/Users/register', (route) => {
+    if (route.request().postDataJSON().departmentId === departmentId) {
+      state = 'current'
+      return route.fulfill({
+        status: 400,
+        json: { errors: { DepartmentId: ['Подразделение удалено.'] } },
+      })
+    }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Создать аккаунт', exact: true }).click()
+  const submit = page.getByRole('button', { name: 'Создать аккаунт →' })
+  const refresh = page.getByRole('button', { name: 'Обновить список подразделений' })
+  await expect(page.getByRole('alert')).toContainText('Ошибка сервера')
+  await expect(submit).toBeDisabled()
+  state = 'empty'
+  await refresh.click()
+  await expect(page.getByText(/Подразделений пока нет/)).toBeVisible()
+  await expect(submit).toBeDisabled()
+  state = 'stale'
+  await refresh.click()
+  await page.getByLabel('Рабочая почта').fill('new@company.ru')
+  await page.getByLabel('ФИО').fill('Иванов Николай Сергеевич')
+  await page.getByLabel('Должность').fill('Инженер')
+  await page.getByLabel('Подразделение').selectOption(departmentId)
+  await page.getByLabel('Пароль', { exact: true }).fill('NewPassword123!')
+  await page.getByLabel('Повторите пароль').fill('NewPassword123!')
+  await submit.click()
+  await expect(page.getByRole('alert')).toContainText('Подразделение удалено')
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('Подразделение').selectOption(templateId)
+  await submit.click()
   await expect(page.getByRole('status')).toContainText('Аккаунт создан')
 })
+
+test('department names stay aligned across directory rows with different roles and name lengths', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  const items = [
+    { fullName: 'Иван Ли', departmentName: 'IT', roles: ['User'] },
+    {
+      fullName: 'Воскресенская Александра Константиновна',
+      departmentName: 'Контроль качества',
+      roles: ['AdminL2'],
+    },
+    { fullName: 'Анна Орлова', departmentName: null, roles: ['AdminL1'] },
+  ].map((user, index) => ({
+    ...user,
+    id: String(index),
+    position: index === 1 ? 'Ведущий специалист по производственным процессам' : '',
+    email: index === 1 ? 'aleksandra.voskresenskaya@company.test' : 'user@company.test',
+    departmentId: user.departmentName ? departmentId : null,
+  }))
+  await page.route('**/api/Users/directory?*', (route) =>
+    route.fulfill({ json: { items, totalCount: items.length, pageNumber: 1, pageSize: 20 } }),
+  )
+  await page.goto('/users')
+  const departments = page
+    .getByRole('article')
+    .getByText(/^(IT|Контроль качества|Подразделение не указано)$/)
+  await expect(departments).toHaveCount(items.length)
+  await page.evaluate(() => document.fonts.ready)
+  const left = await departments.evaluateAll((cells) =>
+    cells.map((cell) => cell.getBoundingClientRect().left),
+  )
+  expect(Math.max(...left) - Math.min(...left)).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('leader explicitly confirms a department and promotes only a regular employee', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  const employee = {
+    id: 'employee',
+    fullName: 'Иванов Николай',
+    position: 'Инженер',
+    email: 'n@company.ru',
+    departmentId: templateId,
+    departmentName: 'Логистика',
+    roles: ['User'],
+  }
+  await page.route('**/api/Users/directory?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          employee,
+          { ...employee, id: 'leader', fullName: 'Руководитель', roles: ['AdminL1'] },
+          { ...employee, id: 'moderator', fullName: 'Модератор', roles: ['AdminL2'] },
+          { ...employee, id: 'legacy', fullName: 'Без роли', roles: [] },
+        ],
+        totalCount: 4,
+        pageNumber: 1,
+        pageSize: 20,
+      },
+    }),
+  )
+  const requests: unknown[] = []
+  await page.route('**/api/Users/employee/moderator', (route) => {
+    const request = route.request()
+    requests.push({ method: request.method(), body: request.postDataJSON() })
+    if (requests.length === 1)
+      return route.fulfill({
+        status: 400,
+        json: { errors: { DepartmentId: ['Выберите подразделение заново.'] } },
+      })
+    employee.departmentId = departmentId
+    employee.departmentName = 'Производство'
+    employee.roles = ['AdminL2']
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/users')
+  const open = page.getByRole('button', { name: 'Назначить модератором' })
+  await expect(open).toHaveCount(1)
+  await open.click()
+  const dialog = page.getByRole('dialog')
+  const confirm = dialog.getByRole('button', { name: 'Подтвердить назначение' })
+  await expect(confirm).toBeDisabled()
+  await expect(dialog).toContainText('Иванов Николай')
+  await expect(dialog).toContainText('Логистика')
+  await dialog.getByLabel('Подразделение').selectOption(departmentId)
+  await expect(dialog).toContainText('изменится на «Производство»')
+  await expect(dialog).toContainText('повторный вход')
+  await dialog.getByRole('button', { name: 'Отмена' }).click()
+  expect(requests).toHaveLength(0)
+  await open.click()
+  await dialog.getByLabel('Подразделение').selectOption(departmentId)
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toContainText('Выберите подразделение заново.')
+  await expect(confirm).toBeDisabled()
+  await dialog.getByLabel('Подразделение').selectOption(departmentId)
+  await confirm.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('status')).toContainText('«Производство» — Иванов Николай')
+  await expect(open).toHaveCount(0)
+  await expect(page.getByRole('article').filter({ hasText: 'Иванов Николай' })).toContainText(
+    'Модератор',
+  )
+  expect(requests).toEqual([
+    { method: 'PUT', body: { departmentId } },
+    { method: 'PUT', body: { departmentId } },
+  ])
+})
+
+test('a concurrent role change refreshes the directory and blocks resubmission', async ({
+  page,
+}) => {
+  const calls = await server(page, { manager: true })
+  await page.route('**/api/Users/directory-employee/moderator', (route) =>
+    route.fulfill({ status: 409 }),
+  )
+  await page.goto('/users')
+  await page.getByRole('button', { name: 'Назначить модератором' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Подразделение').selectOption(departmentId)
+  await expect(dialog.getByText(/в профиле изменится/)).toHaveCount(0)
+  const before = calls.filter((c) => c.path === '/api/Users/directory').length
+  const confirm = dialog.getByRole('button', { name: 'Подтвердить назначение' })
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toContainText('проверьте актуальную роль')
+  await expect(confirm).toBeDisabled()
+  await expect
+    .poll(() => calls.filter((c) => c.path === '/api/Users/directory').length)
+    .toBeGreaterThan(before)
+})
+
+for (const moderator of [false, true]) {
+  test(`${moderator ? 'moderator' : 'employee'} cannot open the assignment screen`, async ({
+    page,
+  }) => {
+    const calls = await server(page, { moderator })
+    await page.goto('/users')
+    await expect(page).toHaveURL(moderator ? /\/incoming$/ : /\/$/)
+    await expect(page.getByRole('button', { name: 'Назначить модератором' })).toHaveCount(0)
+    expect(
+      calls.some((c) => c.path === '/api/Users/directory' || c.path.endsWith('/moderator')),
+    ).toBe(false)
+  })
+}
 
 test('retrying submit uses the saved draft instead of creating a duplicate', async ({ page }) => {
   const calls = await server(page, { failSubmit: true, empty: true })
@@ -334,13 +569,19 @@ test('retrying submit uses the saved draft instead of creating a duplicate', asy
   await dialog.getByLabel('Как предлагаете').fill('Создать чек-лист')
   await dialog.getByRole('button', { name: 'Отправить предложение' }).click()
   await expect(dialog.getByRole('alert')).toContainText('Временная ошибка отправки')
+  await expect(page.getByText(/Подача подтверждена/)).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Закрыть', exact: true }).last().click()
   await page.getByRole('button', { name: 'Предложить идею', exact: false }).click()
   await expect(dialog.getByLabel('Название идеи')).toBeDisabled()
   await dialog.getByRole('button', { name: 'Повторить отправку' }).click()
   await expect(dialog).not.toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Подача подтверждена' })).toContainText(
+    '№ 41',
+  )
+  await expect(page.locator('#my-suggestions .idea-num')).toHaveText('№ 41')
+  await expect(page.locator('#board .idea-num')).toHaveText('№ 41')
   expect(calls.filter((c) => c.path === '/api/Suggestions/' && c.method === 'POST')).toHaveLength(1)
-  expect(calls.filter((c) => c.path.endsWith('/submit'))).toHaveLength(2)
+  expect(calls.filter((c) => c.path.endsWith('/submit')).map((c) => c.count)).toEqual(['0', '0'])
 })
 
 test('a lost create response reuses the same key and payload after reloading the tab', async ({
@@ -379,6 +620,7 @@ test('the direct card opens after login and a foreign draft stays hidden', async
   await page.getByRole('button', { name: 'Войти в IdeaHub' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Единый чек-лист смены' })).toBeVisible()
+  await expect(dialog.getByText('№ ППУ-0042', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Ввести единый чек-лист.')).toBeVisible()
   await expect(page).toHaveURL(new RegExp(suggestionId))
   await page.goto(`/suggestions/${otherDraftId}`)
@@ -457,24 +699,41 @@ test('a lost submit response is confirmed even after return and the next submiss
   await dialog.getByLabel('Как предлагаете').fill('Обновить шаги')
   await dialog.getByRole('button', { name: 'Сохранить черновик' }).click()
   await page.getByRole('button', { name: 'Открыть: Новая инструкция' }).click()
+  await expect(dialog.getByText('Регистрационный номер')).toHaveCount(0)
+  await expect(page.locator('.suggestion-row .idea-num')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Отправить предложение' }).click()
-  await expect(dialog.getByText('Подача подтверждена.')).toBeVisible()
+  await expect(dialog.getByText(/Подача подтверждена/)).toContainText('№ 41')
   await expect(dialog.getByRole('heading', { name: 'Причина возврата' })).toBeVisible()
   await expect(dialog.getByText('Уточните ожидаемый результат.')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('mvp01-return.png') })
   await dialog.getByRole('button', { name: 'Подать повторно' }).click()
   await expect(dialog.getByText('На проверке у модератора')).toBeVisible()
+  await expect(dialog.getByText(/Подача подтверждена/)).toContainText('№ 41')
+  await expect(dialog.getByText('№ 41', { exact: true })).toBeVisible()
+  expect(calls.filter((c) => c.path.endsWith('/submit')).map((c) => c.count)).toEqual(['0', '1'])
   expect(calls.filter((c) => c.path.endsWith('/submit')).map((c) => c.path)).toEqual([
     `/api/Suggestions/${createdId}/submit`,
     `/api/Suggestions/${createdId}/submit`,
   ])
   expect(calls.filter((c) => c.path === '/api/Suggestions/' && c.method === 'POST')).toHaveLength(1)
+  await dialog.getByRole('button', { name: 'Закрыть' }).click()
+  await page.getByRole('searchbox').fill('№ 41')
+  await expect(page.locator('.suggestion-row .idea-num')).toHaveText('№ 41')
+  await page.getByRole('searchbox').fill('№ 4')
+  await expect(page.getByText('Ничего не найдено')).toBeVisible()
+  await page.getByRole('searchbox').fill('устарела')
+  await expect(page.locator('.suggestion-row .idea-num')).toHaveText('№ 41')
 })
 
 test('filtering and empty results preserve the original list', async ({ page }) => {
   await server(page)
   await page.goto('/suggestions')
   await expect(page.getByRole('heading', { name: 'Единый чек-лист смены' })).toBeVisible()
+  await expect(page.locator('.idea-num')).toHaveText('№ ППУ-0042')
+  await page.getByRole('searchbox').fill('№ППУ-004')
+  await expect(page.getByText('Ничего не найдено')).toBeVisible()
+  await page.getByRole('searchbox').fill('ППУ-0042')
+  await expect(page.locator('.idea-num')).toHaveText('№ ППУ-0042')
   await page.getByRole('searchbox').fill('не существует')
   await expect(page.getByText('Ничего не найдено')).toBeVisible()
   await page.getByRole('searchbox').fill('')
@@ -484,15 +743,69 @@ test('filtering and empty results preserve the original list', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Единый чек-лист смены' })).toBeVisible()
 })
 
-test('manager passes a registration number when approving', async ({ page }) => {
+test('a numbered search is exact and a plain query also matches titles in queues', async ({
+  page,
+}) => {
+  await server(page, { moderator: true })
+  const data = ['41', '141', '0041'].map((registrationNumber, i) => ({
+    id: `22222222-2222-4222-8222-${String(i).padStart(12, '0')}`,
+    registrationNumber,
+    title: i === 1 ? 'Пост № 41' : 'Обновление инструкции',
+    status: 'Submitted',
+    created: '2026-11-18T12:00:00Z',
+  }))
+  await page.route('**/api/Suggestions/', (route) => route.fulfill({ json: data }))
+  await page.goto('/incoming')
+  const search = page.getByRole('searchbox')
+  await search.fill('41')
+  await expect(page.locator('.idea-num')).toHaveText(['№ 41', '№ 141'])
+  await search.fill('№ 41')
+  await expect(page.locator('.idea-num')).toHaveText('№ 41')
+  await search.fill('№0041')
+  await expect(page.locator('.idea-num')).toHaveText('№ 0041')
+})
+
+test('an empty submit response without a confirmed submission cannot produce a receipt', async ({
+  page,
+}) => {
+  await server(page, { empty: true })
+  await page.route('**/api/Suggestions/*/submit', (route) => route.fulfill({ status: 204 }))
+  await page.goto('/templates')
+  await page.getByRole('button', { name: 'Предложить идею' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Название идеи').fill('Проверка отправки')
+  await dialog.getByLabel('Какую проблему').fill('Теряем время')
+  await dialog.getByLabel('Как предлагаете').fill('Создать чек-лист')
+  await dialog.getByRole('button', { name: 'Отправить предложение' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('не соответствует согласованному формату')
+  await expect(page.getByText(/Подача подтверждена/)).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Закрыть', exact: true }).first().click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText(/Подача подтверждена/)).toHaveCount(0)
+})
+
+test('manager sees the assigned number and forwards the suggestion without a request body', async ({
+  page,
+}) => {
   const calls = await server(page, { manager: true })
+  await page.goto('/')
+  await expect(page.locator('.overview-panels .my-item')).toContainText('№ ППУ-0042')
   await page.goto('/suggestions')
   await page.getByRole('button', { name: 'Открыть:' }).click()
-  await page.getByLabel('Регистрационный номер').fill('ППУ-2026-42')
+  await expect(page.getByLabel('Регистрационный номер')).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toContainText('№ ППУ-0042')
+  await page.getByLabel('Решение по предложению').selectOption('return')
+  await expect(page.getByLabel('Причина возврата')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Подтвердить решение' })).toBeDisabled()
+  await page.getByLabel('Решение по предложению').selectOption('approve')
   await page.getByRole('button', { name: 'Подтвердить решение' }).click()
   await expect(page.getByRole('dialog')).not.toBeVisible()
   await expect(page.locator('.suggestion-row .status')).toHaveText('На комиссии')
-  expect(calls.find((c) => c.path.endsWith('/approve'))?.body).toEqual({ regNumber: 'ППУ-2026-42' })
+  await expect(page.locator('.suggestion-row .idea-num')).toHaveText('№ ППУ-0042')
+  expect(calls.find((c) => c.path.endsWith('/approve'))).toMatchObject({
+    method: 'POST',
+    body: undefined,
+  })
 })
 
 test('employee has no management actions or analytics access', async ({ page }) => {
@@ -656,6 +969,7 @@ test('queue filters survive reload and all matching rows are exported with selec
   const data = Array.from({ length: 23 }, (_, i) => ({
     id: `22222222-2222-4222-8222-${String(i).padStart(12, '0')}`,
     title: `Идея ${i}`,
+    registrationNumber: String(100 + i),
     status: i === 22 ? 'Implemented' : 'Submitted',
     created: '2026-11-18T12:00:00Z',
   }))
@@ -668,6 +982,8 @@ test('queue filters survive reload and all matching rows are exported with selec
   await page.reload()
   await expect(page.locator('.pagination-summary')).toContainText('11–20 из 22')
   await page.getByRole('link', { name: 'Экспорт данных', exact: true }).click()
+  await expect(page.getByLabel('Регистрационный номер', { exact: true })).toBeChecked()
+  await expect(page.getByLabel('ID', { exact: true })).toBeChecked()
   await page.getByLabel('ID', { exact: true }).uncheck()
   await page.getByLabel('Дата', { exact: true }).uncheck()
   const downloadPromise = page.waitForEvent('download')
@@ -675,7 +991,8 @@ test('queue filters survive reload and all matching rows are exported with selec
   const download = await downloadPromise
   const csv = await readFile((await download.path())!, 'utf8')
   expect(csv.split('\r\n')).toHaveLength(23)
-  expect(csv).toContain('"Название";"Статус"')
+  expect(csv).toContain('"Регистрационный номер";"Название";"Статус"')
+  expect(csv).toContain('"100";"Идея 0"')
   expect(csv).not.toContain('Идея 22')
   expect(csv).not.toContain('"ID"')
 })
@@ -722,10 +1039,11 @@ test('moderator rejects an idea from the commission queue with a reason and vers
   const calls = await server(page, { moderator: true })
   await page.goto('/incoming')
   await page.getByRole('button', { name: 'Единый чек-лист смены' }).click()
-  await page.getByLabel('Регистрационный номер').fill('ППУ-42')
+  await expect(page.getByRole('dialog')).toContainText('№ ППУ-0042')
   await page.getByRole('button', { name: 'Подтвердить решение' }).click()
   await page.getByRole('link', { name: /На рассмотрении/ }).click()
   await page.getByRole('button', { name: 'Единый чек-лист смены' }).click()
+  await expect(page.getByLabel('Комментарий к решению')).toBeVisible()
   await page.getByLabel('Решение по предложению').selectOption('reject')
   await page.getByLabel('Причина отклонения').fill('Решение уже внедрено')
   await page.getByRole('button', { name: 'Подтвердить решение' }).click()
@@ -743,6 +1061,7 @@ test('notifications show the three latest and return to the expanded list after 
     notifications: [5, 4, 3, 2, 1].map((day) => ({
       id: `66666666-6666-4666-8666-00000000000${day}`,
       suggestionId,
+      registrationNumber: '№ ППУ-0042',
       title: `Идея ${day}`,
       status: 'Submitted',
       occurredAt: `2026-11-0${day}T09:00:00Z`,
@@ -758,12 +1077,15 @@ test('notifications show the three latest and return to the expanded list after 
   const items = section.getByRole('link')
   await expect(items).toHaveCount(3)
   await expect(items).toHaveText([/^Идея 5/, /^Идея 4/, /^Идея 3/])
+  await expect(items.first()).toContainText('№ ППУ-0042')
   const expand = section.getByRole('button', { name: 'Показать ещё уведомления' })
   await expect(expand).toHaveAttribute('aria-expanded', 'false')
   await expand.click()
   await expect(items).toHaveCount(5)
   const cardLink = section.getByRole('link', { name: /^Идея 1/ })
-  await cardLink.scrollIntoViewIfNeeded()
+  // Measure after the fonts have settled and the entire link is clear of the sticky header.
+  await page.evaluate(() => document.fonts.ready)
+  await cardLink.evaluate((link) => link.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const scrollBefore = await page.evaluate(() => window.scrollY)
   await cardLink.click()
   const card = page.getByRole('dialog')

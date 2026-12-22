@@ -5,7 +5,7 @@ import { ApiError } from '../../shared/api/client'
 import { api } from '../../shared/api/resources'
 import { Modal } from '../../shared/ui/Modal'
 import { Empty, ErrorMessage, Loading } from '../../shared/ui/Feedback'
-import { formatDate } from '../../shared/lib/format'
+import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
 import { useSession } from '../auth/session'
 import { statusConfig, suggestionKey, suggestionsKey } from './model'
 import { isSuggestionPath } from './navigation'
@@ -52,7 +52,7 @@ function SuggestionDetail({
     refetchOnMount: 'always',
   })
   const [editing, setEditing] = useState(false)
-  const [recovered, setRecovered] = useState(false)
+  const [recovered, setRecovered] = useState<string>()
   const [action, setAction] = useState<'approve' | 'return' | 'reject'>('approve')
   const [value, setValue] = useState('')
   const refresh = () => client.invalidateQueries({ queryKey: suggestionsKey })
@@ -66,7 +66,7 @@ function SuggestionDetail({
       if (card.allowedActions.includes('commission'))
         return api.commissionDecision(id, action, card.version, value.trim())
       return action === 'approve'
-        ? api.approveSuggestion(id, card.registrationNumber ?? value.trim())
+        ? api.approveSuggestion(id)
         : api.returnSuggestion(id, value.trim())
     },
     onError: (error) => {
@@ -83,7 +83,8 @@ function SuggestionDetail({
   useEffect(() => {
     if (query.error || !suggestion) return
     const frame = requestAnimationFrame(() => {
-      if (confirmPendingSubmission(userId, suggestion)) setRecovered(true)
+      const number = confirmPendingSubmission(userId, suggestion)
+      if (number) setRecovered(number)
     })
     return () => cancelAnimationFrame(frame)
   }, [query.error, suggestion, userId])
@@ -117,9 +118,8 @@ function SuggestionDetail({
   const canSubmit = suggestion.allowedActions.includes('submit')
   const canModerate = suggestion.allowedActions.includes('moderate')
   const canDecide = suggestion.allowedActions.includes('commission')
-  const keepsNumber = canModerate && action === 'approve' && !!suggestion.registrationNumber
-  const numberRequired = canModerate && action === 'approve'
-  const noteRequired = !canDecide || action !== 'approve'
+  const noteRequired = action !== 'approve'
+  const receipt = submission.data ?? recovered
   return (
     <Modal title={suggestion.title} onClose={onClose} busy={busy}>
       <div className="suggestion-meta">
@@ -148,7 +148,7 @@ function SuggestionDetail({
         {suggestion.registrationNumber && (
           <div>
             <dt>Регистрационный номер</dt>
-            <dd>{suggestion.registrationNumber}</dd>
+            <dd>{formatRegistrationNumber(suggestion.registrationNumber)}</dd>
           </div>
         )}
         {suggestion.authorName && (
@@ -202,9 +202,9 @@ function SuggestionDetail({
         <SupportButton suggestion={suggestion} />
       </div>
       <ErrorMessage error={recovered ? undefined : submission.error} />
-      {(submission.isSuccess || recovered) && (
-        <p className="notice-item" role="status">
-          Подача подтверждена.
+      {receipt && (
+        <p className="success-message submission-receipt" role="status">
+          Подача подтверждена. Номер предложения — {formatRegistrationNumber(receipt)}.
         </p>
       )}
       {(canEdit || canSubmit) && (
@@ -219,7 +219,7 @@ function SuggestionDetail({
               className="btn btn-primary"
               disabled={busy}
               onClick={() => {
-                setRecovered(false)
+                setRecovered(undefined)
                 submission.mutate()
               }}
             >
@@ -259,29 +259,25 @@ function SuggestionDetail({
                 {canDecide && <option value="reject">Отклонить</option>}
               </select>
             </div>
-            <div className="field">
-              <label htmlFor="decision-value">
-                {numberRequired
-                  ? 'Регистрационный номер *'
-                  : action === 'reject'
+            {(canDecide || noteRequired) && (
+              <div className="field">
+                <label htmlFor="decision-value">
+                  {action === 'reject'
                     ? 'Причина отклонения *'
                     : action === 'return'
                       ? 'Причина возврата *'
                       : 'Комментарий к решению'}
-              </label>
-              <textarea
-                id="decision-value"
-                required={noteRequired}
-                maxLength={numberRequired ? 200 : 10_000}
-                value={keepsNumber ? suggestion.registrationNumber! : value}
-                readOnly={keepsNumber}
-                onChange={(event) => setValue(event.target.value)}
-              />
-            </div>
-            <button
-              className="btn btn-primary"
-              disabled={noteRequired && !keepsNumber && !value.trim()}
-            >
+                </label>
+                <textarea
+                  id="decision-value"
+                  required={noteRequired}
+                  maxLength={10_000}
+                  value={value}
+                  onChange={(event) => setValue(event.target.value)}
+                />
+              </div>
+            )}
+            <button className="btn btn-primary" disabled={noteRequired && !value.trim()}>
               {moderation.isPending ? 'Сохраняем…' : 'Подтвердить решение'}
             </button>
           </fieldset>

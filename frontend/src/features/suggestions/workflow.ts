@@ -86,17 +86,28 @@ export function confirmPendingSubmission(
   card: SuggestionDetails,
   pending = readPendingSubmission(submissionKey(userId, card.id)),
 ) {
-  if (!card.isMine || pending === undefined || card.submissionCount <= pending) return false
+  if (
+    !card.isMine ||
+    pending === undefined ||
+    card.submissionCount <= pending ||
+    !card.registrationNumber?.trim() ||
+    card.status === 'Draft'
+  )
+    return
   finishSubmission(userId, card.id)
-  return true
+  return card.registrationNumber
 }
 
 export async function submitWithRecovery(userId: string, id: string) {
   const key = submissionKey(userId, id)
   const pending = readPendingSubmission(key)
   const card = await api.suggestion(id)
-  if (pending !== undefined && confirmPendingSubmission(userId, card, pending)) return
-  if (!card.allowedActions.includes('submit')) {
+  const confirmed = confirmPendingSubmission(userId, card, pending)
+  if (confirmed) return confirmed
+  if (pending !== undefined && card.submissionCount !== pending) {
+    throw new ApiError(409, 'Не удалось подтвердить номер предложения. Обновите карточку.')
+  }
+  if (!card.isMine || !card.allowedActions.includes('submit')) {
     clearPendingSubmission(key)
     throw new ApiError(409, 'Предложение сейчас нельзя подать. Проверьте статус в карточке.')
   }
@@ -104,14 +115,16 @@ export async function submitWithRecovery(userId: string, id: string) {
   pendingSubmissions.set(key, card.submissionCount)
   writeSuggestionSession(key, card.submissionCount)
   try {
-    await api.submitSuggestion(id)
+    const { registrationNumber } = await api.submitSuggestion(id, card.submissionCount)
     finishSubmission(userId, id)
+    return registrationNumber
   } catch (error) {
     if (isWriteRejection(error) && error.status !== 409) {
       clearPendingSubmission(key)
     } else {
       const current = await api.suggestion(id).catch(() => null)
-      if (current && confirmPendingSubmission(userId, current, card.submissionCount)) return
+      const recovered = current && confirmPendingSubmission(userId, current, card.submissionCount)
+      if (recovered) return recovered
     }
     throw error
   }
