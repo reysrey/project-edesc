@@ -19,6 +19,8 @@ const client = new QueryClient({
   },
 })
 setUnauthorizedHandler(() => {
+  // A 401 on the initial profile check is expected for guests, including during registration.
+  if (!client.getQueryData(sessionKey)) return
   client.setQueryData(sessionKey, null)
   const privateQueries = {
     predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== sessionKey[0],

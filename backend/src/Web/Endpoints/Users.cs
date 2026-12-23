@@ -30,8 +30,11 @@ public partial class Users : IEndpointGroup
 
         groupBuilder.MapGet(GetRegistrationDepartments, "registration-departments").AllowAnonymous();
         groupBuilder.MapPost(RegisterEmployee, "register").AllowAnonymous();
-        groupBuilder.MapPut(AssignModerator, "{id}/moderator")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.AdminL1));
+        var management = groupBuilder.MapGroup("{id}").RequireAuthorization(policy => policy.RequireRole(Roles.AdminL1));
+        management.MapPut(AssignModerator, "moderator");
+        management.MapDelete(RemoveModerator, "moderator");
+        management.MapPut(UpdateEmployeeProfile, "profile");
+        management.MapPut(SetEmployeeAccess, "access");
 
         groupBuilder.MapPost(Logout, "logout").RequireAuthorization();
         groupBuilder.MapGet(GetCurrentUser, "me").RequireAuthorization();
@@ -70,7 +73,8 @@ public partial class Users : IEndpointGroup
             .Select(u => new EmployeeResponse(
                 u.Id, u.Email ?? string.Empty, u.FullName, u.Position, u.DepartmentId,
                 db.Departments.Where(d => d.Id == u.DepartmentId).Select(d => d.Name).FirstOrDefault(),
-                employeeRoles.Where(r => r.UserId == u.Id).Select(r => r.Name!).OrderBy(r => r).ToArray()))
+                employeeRoles.Where(r => r.UserId == u.Id).Select(r => r.Name!).OrderBy(r => r).ToArray(),
+                u.IsBlocked, EmployeeVersion(u.ConcurrencyStamp, u.DepartmentId)))
             .ToListAsync(cancellationToken);
         return TypedResults.Ok(new PagedResult<EmployeeResponse>
         {
@@ -94,7 +98,8 @@ public partial class Users : IEndpointGroup
     }
 
     public record EmployeeResponse(
-        string Id, string Email, string FullName, string Position, Guid? DepartmentId, string? DepartmentName, string[] Roles);
+        string Id, string Email, string FullName, string Position, Guid? DepartmentId, string? DepartmentName,
+        string[] Roles, bool IsBlocked, string Version);
 
     public record NotificationResponse(
         Guid Id, Guid SuggestionId, string Title, string? RegistrationNumber,

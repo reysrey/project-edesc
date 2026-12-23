@@ -28,8 +28,22 @@ export const api = {
   profile: (signal?: AbortSignal) => request('/Users/me', profileSchema, { signal }),
   employees: (params: URLSearchParams, signal?: AbortSignal) =>
     request(`/Users/directory?${params}`, employeeDirectorySchema, { signal }),
-  assignModerator: (id: string, departmentId: string) =>
-    request(`/Users/${encodeURIComponent(id)}/moderator`, empty, json('PUT', { departmentId })),
+  assignModerator: (id: string, departmentId: string, version: string) =>
+    request(
+      `/Users/${encodeURIComponent(id)}/moderator`,
+      empty,
+      json('PUT', { departmentId, version }),
+    ),
+  removeModerator: (id: string, version: string) =>
+    request(
+      `/Users/${encodeURIComponent(id)}/moderator?${new URLSearchParams({ version })}`,
+      empty,
+      json('DELETE'),
+    ),
+  updateEmployee: (id: string, body: { position: string; departmentId: string; version: string }) =>
+    request(`/Users/${encodeURIComponent(id)}/profile`, empty, json('PUT', body)),
+  setEmployeeAccess: (id: string, isBlocked: boolean, version: string) =>
+    request(`/Users/${encodeURIComponent(id)}/access`, empty, json('PUT', { isBlocked, version })),
   notifications: (signal?: AbortSignal) =>
     request('/Users/notifications', z.array(notificationSchema), { signal }),
   serviceSettings: (signal?: AbortSignal) =>

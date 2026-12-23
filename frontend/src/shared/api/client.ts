@@ -73,12 +73,7 @@ export async function request<T>(
             (response.status >= 500
               ? 'Ошибка сервера. Попробуйте позже.'
               : 'Не удалось выполнить запрос.')
-    if (
-      response.status === 401 &&
-      requestTabId === tabId &&
-      !path.startsWith('/Users/login') &&
-      path !== '/Users/me'
-    )
+    if (response.status === 401 && requestTabId === tabId && !path.startsWith('/Users/login'))
       onUnauthorized?.()
     throw new ApiError(response.status, message, fields)
   }

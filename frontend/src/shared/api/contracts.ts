@@ -88,7 +88,13 @@ export const profileSchema = z.object({
   roles: z.array(z.string()),
 })
 export const employeeDirectorySchema = suggestionSearchSchema.extend({
-  items: z.array(profileSchema.extend({ departmentName: z.string().nullable() })),
+  items: z.array(
+    profileSchema.extend({
+      departmentName: z.string().nullable(),
+      isBlocked: z.boolean(),
+      version: z.string().min(1),
+    }),
+  ),
 })
 export const serviceSettingsSchema = z.object({
   supportEnabled: z.boolean(),

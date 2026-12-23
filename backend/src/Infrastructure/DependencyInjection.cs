@@ -42,7 +42,7 @@ public static class DependencyInjection
             .AddIdentityApiEndpoints<ApplicationUser>(_ => { })
             .AddRoles<IdentityRole>()
             .AddEntityFrameworkStores<ApplicationDbContext>()
-            .AddSignInManager()
+            .AddSignInManager<ApplicationSignInManager>()
             .AddDefaultTokenProviders();
 
         // Перекрывает дефолтный UserClaimsPrincipalFactory<ApplicationUser>,

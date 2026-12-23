@@ -8,4 +8,5 @@ public class ApplicationUser : IdentityUser
     public string Position { get; set; } = string.Empty;
     public string? ExternalId { get; set; }
     public Guid? DepartmentId { get; set; }
+    public bool IsBlocked { get; set; }
 }

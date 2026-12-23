@@ -141,6 +141,8 @@ async function server(
           items: [
             {
               id: 'directory-employee',
+              isBlocked: false,
+              version: version(1),
               email: 'employee@localhost',
               fullName: 'Сотрудник IdeaHub',
               position: 'Сотрудник',
@@ -426,6 +428,8 @@ test('department names stay aligned across directory rows with different roles a
   ].map((user, index) => ({
     ...user,
     id: String(index),
+    version: version(1),
+    isBlocked: index === 1,
     position: index === 1 ? 'Ведущий специалист по производственным процессам' : '',
     email: index === 1 ? 'aleksandra.voskresenskaya@company.test' : 'user@company.test',
     departmentId: user.departmentName ? departmentId : null,
@@ -452,6 +456,8 @@ test('leader explicitly confirms a department and promotes only a regular employ
   await server(page, { manager: true })
   const employee = {
     id: 'employee',
+    isBlocked: false,
+    version: version(1),
     fullName: 'Иванов Николай',
     position: 'Инженер',
     email: 'n@company.ru',
@@ -489,10 +495,11 @@ test('leader explicitly confirms a department and promotes only a regular employ
     return route.fulfill({ status: 204 })
   })
   await page.goto('/users')
-  const open = page.getByRole('button', { name: 'Назначить модератором' })
-  await expect(open).toHaveCount(1)
+  await expect(page.getByRole('button', { name: /^Управление —/ })).toHaveCount(3)
+  const open = page.getByRole('button', { name: 'Управление — Иванов Николай' })
   await open.click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Действие').selectOption('assign')
   const confirm = dialog.getByRole('button', { name: 'Подтвердить назначение' })
   await expect(confirm).toBeDisabled()
   await expect(dialog).toContainText('Иванов Николай')
@@ -503,6 +510,7 @@ test('leader explicitly confirms a department and promotes only a regular employ
   await dialog.getByRole('button', { name: 'Отмена' }).click()
   expect(requests).toHaveLength(0)
   await open.click()
+  await dialog.getByLabel('Действие').selectOption('assign')
   await dialog.getByLabel('Подразделение').selectOption(departmentId)
   await confirm.click()
   await expect(dialog.getByRole('alert')).toContainText('Выберите подразделение заново.')
@@ -511,13 +519,146 @@ test('leader explicitly confirms a department and promotes only a regular employ
   await confirm.click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('status')).toContainText('«Производство» — Иванов Николай')
-  await expect(open).toHaveCount(0)
   await expect(page.getByRole('article').filter({ hasText: 'Иванов Николай' })).toContainText(
     'Модератор',
   )
+  await open.click()
+  await expect(dialog.getByRole('option', { name: 'Назначить модератором' })).toHaveCount(0)
   expect(requests).toEqual([
-    { method: 'PUT', body: { departmentId } },
-    { method: 'PUT', body: { departmentId } },
+    { method: 'PUT', body: { departmentId, version: version(1) } },
+    { method: 'PUT', body: { departmentId, version: version(1) } },
+  ])
+})
+
+test('only access changes are available before a legacy account receives a role', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  const legacy = {
+    id: 'legacy',
+    email: 'legacy@example.test',
+    fullName: '',
+    position: '',
+    roles: [],
+    departmentId: null,
+    departmentName: null,
+    isBlocked: false,
+    version: version(1),
+  }
+  await page.route('**/api/Users/directory?*', (route) =>
+    route.fulfill({ json: { items: [legacy], totalCount: 1, pageNumber: 1, pageSize: 20 } }),
+  )
+  const changes: unknown[] = []
+  await page.route('**/api/Users/legacy/access', (route) => {
+    const body = route.request().postDataJSON()
+    changes.push(body)
+    legacy.isBlocked = body.isBlocked
+    legacy.version = version(changes.length + 1)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/users')
+  const dialog = page.getByRole('dialog')
+  const action = dialog.getByLabel('Действие')
+  for (const label of ['Заблокировать', 'Разблокировать']) {
+    await page.getByRole('button', { name: 'Управление — legacy@example.test' }).click()
+    await expect(dialog).toContainText('Без роли')
+    await expect(action.getByRole('option')).toHaveCount(2)
+    await action.selectOption({ label })
+    await dialog.getByRole('button', { name: /^Подтвердить/ }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  expect(changes).toEqual([
+    { isBlocked: true, version: version(1) },
+    { isBlocked: false, version: version(2) },
+  ])
+})
+
+test('leader transfers a moderator, blocks access, removes the role and restores employee access', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  const employee = {
+    id: 'moderator',
+    fullName: 'Ким Анна',
+    email: 'anna@example.test',
+    position: 'Инженер',
+    departmentId: templateId,
+    departmentName: 'Логистика',
+    roles: ['AdminL2'],
+    isBlocked: false,
+    version: version(1),
+  }
+  await page.route('**/api/Users/directory?*', (route) =>
+    route.fulfill({ json: { items: [employee], totalCount: 1, pageNumber: 1, pageSize: 20 } }),
+  )
+  const changes: unknown[] = []
+  await page.route('**/api/Users/moderator/*', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname.split('/').pop()
+    const body = request.postData() ? request.postDataJSON() : undefined
+    changes.push({ path, method: request.method(), body, query: url.search })
+    if (path === 'profile') {
+      employee.departmentId = body.departmentId
+      employee.departmentName = 'Производство'
+      employee.position = body.position
+    }
+    if (path === 'access') employee.isBlocked = body.isBlocked
+    if (path === 'moderator') employee.roles = ['User']
+    employee.version = version(changes.length + 1)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/users')
+  const open = page.getByRole('button', { name: 'Управление — Ким Анна' })
+  const dialog = page.getByRole('dialog')
+  const action = dialog.getByLabel('Действие')
+  const row = page.getByRole('article')
+  await open.click()
+  await action.selectOption('profile')
+  const position = dialog.getByLabel('Должность')
+  const save = dialog.getByRole('button', { name: 'Сохранить изменения' })
+  await expect(position).toHaveValue('Инженер')
+  await dialog.getByLabel('Подразделение').selectOption(departmentId)
+  await expect(dialog).toContainText('только нового подразделения')
+  await position.fill('   ')
+  await expect(save).toBeDisabled()
+  await position.fill('  Старший инженер  ')
+  expect(changes).toHaveLength(0)
+  await save.click()
+  await expect(row).toContainText('Старший инженер')
+  await expect(row).toContainText('Производство')
+  await open.click()
+  await action.selectOption('access')
+  await dialog.getByRole('button', { name: 'Отмена' }).click()
+  expect(changes).toHaveLength(1)
+  await open.click()
+  await action.selectOption('access')
+  await dialog.getByRole('button', { name: 'Подтвердить блокировку' }).click()
+  await expect(row).toContainText('Заблокирован')
+  await open.click()
+  await expect(action.getByRole('option', { name: 'Изменить профиль' })).toHaveCount(0)
+  await action.selectOption('remove')
+  await expect(dialog).toContainText('останется заблокированным')
+  await dialog.getByRole('button', { name: 'Подтвердить снятие роли' }).click()
+  await expect(row).toContainText('Сотрудник')
+  await expect(row).toContainText('Заблокирован')
+  await open.click()
+  await expect(action.getByRole('option')).toHaveCount(2)
+  await action.selectOption('access')
+  await dialog.getByRole('button', { name: 'Подтвердить разблокировку' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row).not.toContainText('Заблокирован')
+  await expect(row).toContainText('Производство')
+  expect(changes).toEqual([
+    {
+      path: 'profile',
+      method: 'PUT',
+      body: { position: 'Старший инженер', departmentId, version: version(1) },
+      query: '',
+    },
+    { path: 'access', method: 'PUT', body: { isBlocked: true, version: version(2) }, query: '' },
+    { path: 'moderator', method: 'DELETE', body: undefined, query: '?version=' + version(3) },
+    { path: 'access', method: 'PUT', body: { isBlocked: false, version: version(4) }, query: '' },
   ])
 })
 
@@ -529,8 +670,9 @@ test('a concurrent role change refreshes the directory and blocks resubmission',
     route.fulfill({ status: 409 }),
   )
   await page.goto('/users')
-  await page.getByRole('button', { name: 'Назначить модератором' }).click()
+  await page.getByRole('button', { name: /^Управление —/ }).click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Действие').selectOption('assign')
   await dialog.getByLabel('Подразделение').selectOption(departmentId)
   await expect(dialog.getByText(/в профиле изменится/)).toHaveCount(0)
   const before = calls.filter((c) => c.path === '/api/Users/directory').length
@@ -550,7 +692,7 @@ for (const moderator of [false, true]) {
     const calls = await server(page, { moderator })
     await page.goto('/users')
     await expect(page).toHaveURL(moderator ? /\/incoming$/ : /\/$/)
-    await expect(page.getByRole('button', { name: 'Назначить модератором' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Управление —/ })).toHaveCount(0)
     expect(
       calls.some((c) => c.path === '/api/Users/directory' || c.path.endsWith('/moderator')),
     ).toBe(false)
@@ -862,6 +1004,33 @@ test('unauthorized API response clears the session and redirects to login', asyn
   await page.goto('/suggestions')
   await expect(page).toHaveURL(/login/)
   await expect(page.getByRole('button', { name: 'Войти в IdeaHub' })).toBeVisible()
+})
+
+test('401 on a repeat profile check clears stale session data and permits a fresh login', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await server(page)
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Предложить идею' })).toBeVisible()
+  await page.route('**/api/Users/me', (route) => route.fulfill({ status: 401, body: '{}' }))
+  // A stale profile is revalidated by TanStack Query when the connection resumes.
+  await page.clock.fastForward(65_000)
+  const rejected = page.waitForResponse(
+    (response) => response.url().endsWith('/api/Users/me') && response.status() === 401,
+  )
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await rejected
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByRole('button', { name: 'Войти в IdeaHub' })).toBeVisible()
+  await page.unroute('**/api/Users/me')
+  await page.getByLabel('Рабочая почта').fill('test@company.ru')
+  await page.getByLabel('Пароль', { exact: true }).fill('Correct123!')
+  await page.getByRole('button', { name: 'Войти в IdeaHub' }).click()
+  await expect(page.getByRole('button', { name: 'Предложить идею' })).toBeVisible()
 })
 
 test('invalid server enum shows a contract error', async ({ page }) => {

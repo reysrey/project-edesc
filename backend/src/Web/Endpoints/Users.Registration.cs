@@ -14,7 +14,6 @@ public partial class Users
     public sealed record RegistrationDepartment(Guid Id, string Name);
     public sealed record RegisterEmployeeRequest(
         string? Email, string? Password, string? FullName, string? Position, string? DepartmentId);
-    public sealed record AssignModeratorRequest(string? DepartmentId);
 
     private const string DuplicateEmail = "Эта почта уже зарегистрирована.";
     private const string InvalidDepartment = "Выберите существующее подразделение.";
@@ -41,8 +40,8 @@ public partial class Users
         if (fullName.Length > 200 || fullName.Any(char.IsControl) ||
             fullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Count(part => part.Any(char.IsLetter)) < 2)
             errors["fullName"] = ["Укажите фамилию и имя, при желании отчество. Максимум 200 символов."];
-        if (position.Length is 0 or > 200 || position.Any(char.IsControl))
-            errors["position"] = ["Укажите должность длиной до 200 символов."];
+        if (!ValidPosition(position))
+            errors["position"] = [InvalidPosition];
         if (!Guid.TryParse(request.DepartmentId, out var departmentId) ||
             !await db.Departments.AnyAsync(d => d.Id == departmentId, cancellationToken))
             errors["departmentId"] = [InvalidDepartment];
@@ -96,40 +95,6 @@ public partial class Users
         });
         return TypedResults.ValidationProblem(errors.GroupBy(e => e.Item1)
             .ToDictionary(g => g.Key, g => g.Select(e => e.Item2).Distinct().ToArray()));
-    }
-
-    private static async Task<Results<NoContent, ValidationProblem, NotFound, Conflict>> AssignModerator(
-        string id, AssignModeratorRequest request, UserManager<ApplicationUser> users,
-        ApplicationDbContext db, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        // Сериализуем назначения одному сотруднику до проверки его текущей роли.
-        var user = await db.Users
-            .FromSql($"SELECT * FROM \"AspNetUsers\" WHERE \"Id\" = {id} FOR UPDATE")
-            .SingleOrDefaultAsync(cancellationToken);
-        if (user is null)
-            return TypedResults.NotFound();
-        if (await users.GetRolesAsync(user) is not [Roles.User])
-            return TypedResults.Conflict();
-        if (!Guid.TryParse(request.DepartmentId, out var departmentId) ||
-            !await db.Departments.AnyAsync(d => d.Id == departmentId, cancellationToken))
-            return DepartmentError();
-
-        try
-        {
-            user.DepartmentId = departmentId;
-            if (!(await users.RemoveFromRoleAsync(user, Roles.User)).Succeeded ||
-                !(await users.AddToRoleAsync(user, Roles.AdminL2)).Succeeded ||
-                !(await users.UpdateSecurityStampAsync(user)).Succeeded)
-                return TypedResults.Conflict();
-
-            await transaction.CommitAsync(cancellationToken);
-            return TypedResults.NoContent();
-        }
-        catch (DbUpdateException e) when (DepartmentWasDeleted(e))
-        {
-            return DepartmentError();
-        }
     }
 
     private static bool DepartmentWasDeleted(DbUpdateException e) => e.InnerException is PostgresException

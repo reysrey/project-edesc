@@ -15,6 +15,21 @@ builder.AddWebServices();
 
 var app = builder.Build();
 
+if (args.Contains("--create-first-leader"))
+{
+    if (args.Length != 1 || !app.Environment.IsProduction())
+    {
+        Console.Error.WriteLine("Запустите --create-first-leader в Production без других аргументов.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    await app.InitialiseDatabaseAsync();
+    await using var scope = app.Services.CreateAsyncScope();
+    Environment.ExitCode = await FirstLeader.RunAsync(scope.ServiceProvider);
+    return;
+}
+
 // Configure the HTTP request pipeline.
 await app.InitialiseDatabaseAsync();
 
