@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { empty, json, login, request } from './client'
 import {
+  analyticsSchema,
   departmentSchema,
   employeeDirectorySchema,
   registrationDepartmentSchema,
@@ -25,6 +26,8 @@ import type {
 } from './contracts'
 
 export const api = {
+  analytics: (params: URLSearchParams, signal?: AbortSignal) =>
+    request(`/Analytics${params.size ? `?${params}` : ''}`, analyticsSchema, { signal }),
   profile: (signal?: AbortSignal) => request('/Users/me', profileSchema, { signal }),
   employees: (params: URLSearchParams, signal?: AbortSignal) =>
     request(`/Users/directory?${params}`, employeeDirectorySchema, { signal }),

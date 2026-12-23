@@ -21,6 +21,34 @@ export const suggestionSchema = z.object({
   supportCount: z.number().int().nonnegative().optional(),
   supportedByMe: z.boolean().optional(),
 })
+const count = z.number().int().nonnegative()
+const analyticsTotals = z.object({
+  total: count,
+  approved: count,
+  implemented: count,
+  overdue: count,
+  supportCount: count,
+})
+const analyticsItem = suggestionSchema
+  .pick({ id: true, registrationNumber: true, title: true, status: true })
+  .extend({ submittedAt: z.iso.datetime({ offset: true }).nullable() })
+export const analyticsSchema = analyticsTotals.extend({
+  resubmissions: count,
+  unknownSubmissionDateCount: count,
+  averageDecisionHours: z.number().nonnegative().nullable(),
+  decisionSampleSize: count,
+  averageImplementationHours: z.number().nonnegative().nullable(),
+  implementationSampleSize: count,
+  economicEffectAmount: z.number().nullable(),
+  economicEffectSampleSize: count,
+  byStatus: z.array(z.object({ status: z.enum(statuses), count })),
+  byDepartment: z.array(
+    analyticsTotals.extend({ departmentId: z.string().uuid(), departmentName: z.string() }),
+  ),
+  recent: z.array(analyticsItem),
+  implementedItems: z.array(analyticsItem),
+})
+export type Analytics = z.infer<typeof analyticsSchema>
 const suggestionListItemSchema = suggestionSchema.extend({
   createdBy: z.string().nullable(),
   authorName: z.string().nullable(),

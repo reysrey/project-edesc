@@ -13,6 +13,15 @@ import { Brand, ThemeToggle } from './Theme'
 
 function Sidebar({ leader }: { leader: boolean }) {
   const query = useSuggestions()
+  const { pathname, search } = useLocation()
+  const analyticsFilters = new URLSearchParams()
+  if (leader && (pathname === '/' || pathname === '/effectiveness')) {
+    const params = new URLSearchParams(search)
+    for (const key of ['from', 'to', 'departmentId']) {
+      const value = params.get(key)
+      if (value) analyticsFilters.set(key, value)
+    }
+  }
   return (
     <aside
       className="sidebar"
@@ -21,7 +30,11 @@ function Sidebar({ leader }: { leader: boolean }) {
       <div className="side-label">{leader ? 'ПАНЕЛЬ УПРАВЛЕНИЯ' : 'РАБОЧАЯ ОЧЕРЕДЬ'}</div>
       {leader && (
         <>
-          <NavLink end className="nav-btn" to="/">
+          <NavLink
+            end
+            className="nav-btn"
+            to={{ pathname: '/', search: analyticsFilters.toString() }}
+          >
             ◫ Обзор
           </NavLink>
           <NavLink className="nav-btn" to="/suggestions">
@@ -51,7 +64,10 @@ function Sidebar({ leader }: { leader: boolean }) {
       </NavLink>
       {leader && (
         <>
-          <NavLink className="nav-btn" to="/effectiveness">
+          <NavLink
+            className="nav-btn"
+            to={{ pathname: '/effectiveness', search: analyticsFilters.toString() }}
+          >
             ⌁ Эффективность
           </NavLink>
           <NavLink className="nav-btn" to="/users">

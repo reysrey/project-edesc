@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import type { SuggestionDetails } from '../src/shared/api/contracts.ts'
+import type { Analytics, SuggestionDetails } from '../src/shared/api/contracts.ts'
 
 const departmentId = '11111111-1111-4111-8111-111111111111'
 const suggestionId = '22222222-2222-4222-8222-222222222222'
@@ -9,6 +9,25 @@ const templateId = '33333333-3333-4333-8333-333333333333'
 const createdId = '44444444-4444-4444-8444-444444444444'
 const otherDraftId = '55555555-5555-4555-8555-555555555555'
 const version = (i: number) => i.toString(16).padStart(64, '0')
+const emptyAnalytics: Analytics = {
+  total: 0,
+  approved: 0,
+  implemented: 0,
+  overdue: 0,
+  supportCount: 0,
+  resubmissions: 0,
+  unknownSubmissionDateCount: 0,
+  averageDecisionHours: null,
+  decisionSampleSize: 0,
+  averageImplementationHours: null,
+  implementationSampleSize: 0,
+  economicEffectAmount: null,
+  economicEffectSampleSize: 0,
+  byDepartment: [],
+  byStatus: [],
+  recent: [],
+  implementedItems: [],
+}
 async function server(
   page: Page,
   options: {
@@ -136,6 +155,35 @@ async function server(
         return route.fulfill({ status: 200, body: '' })
       }
       if (path === '/api/Users/notifications') return send(options.notifications ?? [])
+      if (path === '/api/Analytics') {
+        if (!options.manager) return send({}, 403)
+        if (options.empty) return send(emptyAnalytics)
+        return send({
+          ...emptyAnalytics,
+          total: 1,
+          byStatus: [{ status: seed.status, count: 1 }],
+          byDepartment: [
+            {
+              departmentId,
+              departmentName: 'Производство',
+              total: 1,
+              approved: 0,
+              implemented: 0,
+              overdue: 0,
+              supportCount: 0,
+            },
+          ],
+          recent: [
+            {
+              id: seed.id,
+              title: seed.title,
+              registrationNumber: seed.registrationNumber,
+              status: seed.status,
+              submittedAt: '2026-11-18T23:59:59Z',
+            },
+          ],
+        } satisfies Analytics)
+      }
       if (path === '/api/Users/directory')
         return send({
           items: [
@@ -950,13 +998,125 @@ test('manager sees the assigned number and forwards the suggestion without a req
   })
 })
 
+test('leader filters the report by first submission and recipient and retains filters across screens', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  const requests: string[] = []
+  const totals = { total: 4, approved: 3, implemented: 1, overdue: 1, supportCount: 12 }
+  const item = {
+    id: suggestionId,
+    title: 'Единый чек-лист смены',
+    registrationNumber: 'ППУ-0042',
+    status: 'Implemented',
+    submittedAt: '2026-11-18T23:59:59Z',
+  } as const
+  await page.route(/\/api\/Analytics(\?|$)/, (route) => {
+    const url = new URL(route.request().url())
+    requests.push(url.search)
+    if (!url.searchParams.has('departmentId')) return route.fulfill({ json: emptyAnalytics })
+    return route.fulfill({
+      json: {
+        ...emptyAnalytics,
+        ...totals,
+        resubmissions: 5,
+        unknownSubmissionDateCount: 2,
+        averageDecisionHours: 25.5,
+        decisionSampleSize: 3,
+        averageImplementationHours: 1.5,
+        implementationSampleSize: 1,
+        economicEffectAmount: 0,
+        economicEffectSampleSize: 1,
+        byDepartment: [{ departmentId, departmentName: 'Цех' + 'А'.repeat(120), ...totals }],
+        byStatus: [
+          { status: 'Submitted', count: 1 },
+          { status: 'ApprovedPlanning', count: 2 },
+          { status: 'Implemented', count: 1 },
+        ],
+        recent: [item],
+        implementedItems: [item],
+      } satisfies Analytics,
+    })
+  })
+  await page.goto('/')
+  await expect(page.getByText('Нет предложений по выбранным условиям')).toBeVisible()
+  await page.getByLabel('Подача с').fill('2026-11-18')
+  await page.getByLabel('Подача по').fill('2026-11-15')
+  await expect(page.getByRole('alert')).toContainText('Дата начала')
+  await page.getByLabel('Подача по').fill('2026-11-18')
+  await page.getByLabel('Подразделение-получатель').selectOption(departmentId)
+  const filters = `?from=2026-11-18&to=2026-11-18&departmentId=${departmentId}`
+  await expect(page.locator('.report-note')).toContainText('2 идеи')
+  expect(requests).toContain(filters)
+  await expect(page.locator('.report-departments dd')).toHaveText(['4', '3', '1', '1', '12'])
+  await expect(page.locator('.overview-panels .my-item')).toContainText('18 нояб')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('link', { name: /Эффективность/ }).click()
+  await expect(page.locator('.report-stats strong')).toHaveText(['1', '25 %', '12', '5'])
+  await expect(page.locator('.report-measures strong')).toHaveText([
+    '1 дн. 1 ч 30 мин',
+    '1 ч 30 мин',
+    '0',
+  ])
+  expect(new URL(page.url()).search).toBe(filters)
+  await page.getByRole('button', { name: /Открыть: Единый/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(new URL(page.url()).search).toBe(filters)
+  await page.getByRole('button', { name: 'Сбросить' }).click()
+  await expect(page.locator('.report-measures strong')).toHaveText(['—', '—', '—'])
+  await expect(page.locator('.report-stats strong')).toHaveText(['0', '—', '0', '0'])
+})
+
+test('leader can retry analytics and browse implemented pages without losing the period', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  let unavailable = true
+  await page.route(/\/api\/Analytics(\?|$)/, (route) => {
+    if (unavailable) return route.fulfill({ status: 500, json: {} })
+    const next = new URL(route.request().url()).searchParams.get('implementedPage') === '2'
+    const items = Array.from({ length: next ? 1 : 10 }, (_, i) => ({
+      id: `22222222-2222-4222-8222-${String(i + 1).padStart(12, '0')}`,
+      title: next ? 'Последняя идея' : `Идея ${i + 1}`,
+      registrationNumber: null,
+      status: 'Implemented' as const,
+      submittedAt: '2026-11-20T10:00:00Z',
+    }))
+    return route.fulfill({
+      json: {
+        ...emptyAnalytics,
+        total: 11,
+        approved: 11,
+        implemented: 11,
+        implementedItems: items,
+      },
+    })
+  })
+  await page.goto('/effectiveness?from=2026-11-18')
+  await expect(page.getByRole('alert')).toBeVisible()
+  unavailable = false
+  await page.getByRole('button', { name: 'Обновить' }).click()
+  await expect(page.locator('.report-stats strong').first()).toHaveText('11')
+  await page.getByRole('button', { name: 'Далее' }).click()
+  await expect(page.getByText('Последняя идея')).toBeVisible()
+  expect(new URL(page.url()).search).toBe('?from=2026-11-18&implementedPage=2')
+  await page.getByLabel('Подача с').fill('2026-11-19')
+  await expect(page.locator('.my-item')).toHaveCount(10)
+  expect(new URL(page.url()).search).toBe('?from=2026-11-19')
+})
+
 test('employee has no management actions or analytics access', async ({ page }) => {
-  await server(page)
+  const calls = await server(page)
   await page.goto('/departments')
   await expect(page.getByRole('heading', { name: 'Производство' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Добавить подразделение' })).toHaveCount(0)
   await page.goto('/analytics')
   await expect(page).toHaveURL(/\/$/)
+  await page.goto('/effectiveness')
+  await expect(page).toHaveURL(/\/$/)
+  expect(calls.some((c) => c.path === '/api/Analytics')).toBe(false)
   await page.goto('/suggestions')
   await page.getByRole('button', { name: 'Открыть:' }).click()
   await expect(page.getByLabel('Решение по предложению')).toHaveCount(0)
@@ -1092,6 +1252,9 @@ test('moderator has four queues and cannot access leader settings', async ({ pag
   ).toBeVisible()
   await page.goto('/settings')
   await expect(page).toHaveURL(/incoming/)
+  await page.goto('/effectiveness')
+  await expect(page).toHaveURL(/incoming/)
+  expect(calls.some((c) => c.path === '/api/Analytics')).toBe(false)
   expect(calls.some((c) => c.path.includes('Settings'))).toBe(false)
   await page.screenshot({ path: testInfo.outputPath('moderator.png'), fullPage: true })
 })
