@@ -2,16 +2,31 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useOutletContext } from 'react-router-dom'
 import type { Profile, Template } from '../../shared/api/contracts'
+import { useEnterpriseSettings } from '../../shared/api/enterprise'
 import { api } from '../../shared/api/resources'
 import { Empty, ErrorMessage, Loading } from '../../shared/ui/Feedback'
-import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
+import { formatRegistrationNumber } from '../../shared/lib/format'
+import { useDateFormatter } from '../../shared/lib/useDateFormatter'
 import { SuggestionForm } from './SuggestionForm'
+import { Welcome } from './Welcome'
 import { SuggestionsPage } from './SuggestionsPage'
 import { Icon } from '../../shared/ui/Icon'
 import { templateIcon } from '../catalog/templateIcon'
 import { statusConfig, suggestionsKey, useServiceSettings } from './model'
+import './employee.css'
+
+function greeting(fullName: string) {
+  // При регистрации вводят фамилию, имя и необязательное отчество.
+  const [surname, name] = fullName.trim().split(/\s+/)
+  if (!name || (surname === 'Сотрудник' && name === 'IdeaHub') || !/\p{L}/u.test(name))
+    return 'Добрый день!'
+  return `Добрый день, ${name}!`
+}
+
 export function Dashboard() {
   const profile = useOutletContext<Profile>()
+  const formatDate = useDateFormatter()
+  const { data: enterprise } = useEnterpriseSettings()
   const location = useLocation()
   const templates = useQuery({
     queryKey: ['templates'],
@@ -31,25 +46,18 @@ export function Dashboard() {
     : notificationItems.slice(0, 3)
   return (
     <>
-      <section className="welcome">
-        <div>
-          <div className="eyebrow">ЛИЧНЫЙ КАБИНЕТ · СОТРУДНИК</div>
-          <h1>
-            {profile.fullName
-              ? `Добрый день, ${profile.fullName.split(' ')[0]}!`
-              : 'Хороший день для новой идеи'}
-          </h1>
-          <p>Ваши наблюдения могут сделать работу предприятия лучше.</p>
-        </div>
-        <div className="welcome-actions">
-          <Link className="btn btn-light" to="/my-suggestions">
-            Мои предложения
-          </Link>
-          <button className="btn btn-primary" onClick={() => setForm({})}>
-            ＋ Предложить идею
-          </button>
-        </div>
-      </section>
+      <Welcome
+        greeting={greeting(profile.fullName)}
+        pattern={enterprise?.pattern}
+        welcomeText={enterprise?.welcomeText}
+      >
+        <Link className="btn btn-light" to="/my-suggestions">
+          Мои предложения
+        </Link>
+        <button className="btn btn-primary" onClick={() => setForm({})}>
+          ＋ Предложить идею
+        </button>
+      </Welcome>
       <section className="section" id="notifications" aria-labelledby="notifications-title">
         <div className="section-head">
           <div>
@@ -107,7 +115,11 @@ export function Dashboard() {
         <div className="section-head">
           <div>
             <h2>Картотека шаблонов и узких мест</h2>
-            <p>Выберите шаблон, чтобы заполнить объект улучшения и получить подсказки.</p>
+            <p>
+              {enterprise?.objectMode === 'hidden'
+                ? 'Выберите шаблон, чтобы получить подсказки.'
+                : 'Выберите шаблон, чтобы заполнить объект улучшения и получить подсказки.'}
+            </p>
           </div>
           <Link className="text-link" to="/templates">
             Все шаблоны

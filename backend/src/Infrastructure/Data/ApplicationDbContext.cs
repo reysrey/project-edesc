@@ -15,6 +15,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IApplica
     public DbSet<Suggestion> Suggestions => Set<Suggestion>();
     public DbSet<Template> Templates => Set<Template>();
     public DbSet<ServiceSettings> ServiceSettings => Set<ServiceSettings>();
+    public DbSet<EnterpriseSettings> EnterpriseSettings => Set<EnterpriseSettings>();
     public DbSet<SuggestionSupport> SuggestionSupports => Set<SuggestionSupport>();
     public DbSet<SuggestionActivity> SuggestionActivities => Set<SuggestionActivity>();
 

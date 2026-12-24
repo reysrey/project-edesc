@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { Analytics, SuggestionDetails } from '../src/shared/api/contracts.ts'
+import { enterpriseFixture } from './enterpriseFixture.ts'
 
 const departmentId = '11111111-1111-4111-8111-111111111111'
 const suggestionId = '22222222-2222-4222-8222-222222222222'
@@ -106,6 +107,7 @@ async function server(
   let nextVersion = 2
   let submitAttempts = 0
   let loseNextDetailResponse = false
+  let enterprise = enterpriseFixture
   let settings = {
     supportEnabled: true,
     anonymousEnabled: false,
@@ -126,12 +128,36 @@ async function server(
       calls.push({ method, path, body, key, count })
       const send = (data: unknown, status = 200) =>
         route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
+      if (path === '/api/EnterpriseSettings/public') {
+        const { companyName, shortName, systemName, brandColor, textColor, fontFamily, logo } =
+          enterprise
+        return send({
+          companyName,
+          shortName,
+          systemName,
+          brandColor,
+          textColor,
+          fontFamily,
+          logo,
+          customFont: fontFamily === 'custom' ? enterprise.customFont : null,
+          customFontName: fontFamily === 'custom' ? enterprise.customFontName : null,
+        })
+      }
+      if (path === '/api/EnterpriseSettings/') {
+        if (!signedIn) return send({}, 401)
+        if (method === 'PUT') {
+          if (!options.manager) return send({}, 403)
+          if (body.version !== enterprise.version) return send({}, 409)
+          enterprise = { ...body, version: crypto.randomUUID() }
+        }
+        return send(enterprise)
+      }
       if (path === '/api/Users/me')
         return signedIn
           ? send({
               id: 'user-1',
               email: 'test@company.ru',
-              fullName: 'Анна Иванова',
+              fullName: 'Иванова Анна',
               position: 'Инженер',
               departmentId,
               roles: options.manager ? ['AdminL1'] : options.moderator ? ['AdminL2'] : [],
@@ -271,7 +297,7 @@ async function server(
           registrationNumber: null,
           created: '2026-11-23T12:00:00Z',
           createdBy: 'user-1',
-          authorName: 'Анна Иванова',
+          authorName: 'Иванова Анна',
           isMine: true,
           templateName: body.templateId ? 'Улучшение процесса' : null,
           templateIsActive: body.templateId ? true : null,
@@ -349,12 +375,14 @@ test('cookie login keeps its tab session through reload and logs out', async ({ 
   await page.getByLabel('Пароль', { exact: true }).fill('wrong')
   await page.getByRole('button', { name: 'Войти в IdeaHub' }).click()
   await expect(page.getByRole('alert')).toContainText('Неверная почта или пароль')
+  await expect.poll(() => calls.some((c) => c.path === '/api/EnterpriseSettings/public')).toBe(true)
+  expect(calls.some((c) => c.path === '/api/EnterpriseSettings/')).toBe(false)
   await page.getByLabel('Пароль', { exact: true }).fill('Correct123!')
   const [login] = await Promise.all([
     page.waitForRequest((request) => new URL(request.url()).pathname === '/api/Users/login'),
     page.getByRole('button', { name: 'Войти в IdeaHub' }).click(),
   ])
-  await expect(page.getByRole('heading', { name: /Добрый день/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Добрый день, Анна!' })).toBeVisible()
   const [profile] = await Promise.all([
     page.waitForRequest((request) => request.url().endsWith('/api/Users/me')),
     page.reload(),
@@ -950,9 +978,9 @@ test('a numbered search is exact and a plain query also matches titles in queues
   await search.fill('41')
   await expect(page.locator('.idea-num')).toHaveText(['№ 41', '№ 141'])
   await search.fill('№ 41')
-  await expect(page.locator('.idea-num')).toHaveText('№ 41')
+  await expect(page.locator('.idea-num')).toHaveText(['№ 41'])
   await search.fill('№0041')
-  await expect(page.locator('.idea-num')).toHaveText('№ 0041')
+  await expect(page.locator('.idea-num')).toHaveText(['№ 0041'])
 })
 
 test('an empty submit response without a confirmed submission cannot produce a receipt', async ({
@@ -1114,6 +1142,9 @@ test('employee has no management actions or analytics access', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Добавить подразделение' })).toHaveCount(0)
   await page.goto('/analytics')
   await expect(page).toHaveURL(/\/$/)
+  await page.goto('/export')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('group', { name: 'Скачать предложения' })).toHaveCount(0)
   await page.goto('/effectiveness')
   await expect(page).toHaveURL(/\/$/)
   expect(calls.some((c) => c.path === '/api/Analytics')).toBe(false)
@@ -1225,6 +1256,7 @@ test('theme persists and pages fit the viewport', async ({ page }, testInfo) => 
     '/effectiveness',
     '/export',
     '/users',
+    '/enterprise',
     '/form',
     '/company',
     '/settings',
@@ -1255,7 +1287,17 @@ test('moderator has four queues and cannot access leader settings', async ({ pag
   await page.goto('/effectiveness')
   await expect(page).toHaveURL(/incoming/)
   expect(calls.some((c) => c.path === '/api/Analytics')).toBe(false)
-  expect(calls.some((c) => c.path.includes('Settings'))).toBe(false)
+  for (const path of ['/enterprise', '/company', '/form', '/export', '/analytics']) {
+    await page.goto(path)
+    await expect(page).toHaveURL(/incoming/)
+  }
+  expect(
+    calls.some(
+      (c) =>
+        c.path.includes('Settings') &&
+        (c.method !== 'GET' || c.path !== '/api/EnterpriseSettings/'),
+    ),
+  ).toBe(false)
   await page.screenshot({ path: testInfo.outputPath('moderator.png'), fullPage: true })
 })
 
@@ -1318,15 +1360,199 @@ test('queue filters survive reload and all matching rows are exported with selec
   await expect(page.getByLabel('ID', { exact: true })).toBeChecked()
   await page.getByLabel('ID', { exact: true }).uncheck()
   await page.getByLabel('Дата', { exact: true }).uncheck()
-  const downloadPromise = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Скачать CSV' }).click()
-  const download = await downloadPromise
-  const csv = await readFile((await download.path())!, 'utf8')
+  await expect(page.locator('.export-summary')).toContainText('22 предложения · 3 поля')
+  async function download(format: string) {
+    const pending = page.waitForEvent('download')
+    await page.getByRole('button', { name: `Скачать ${format}`, exact: true }).click()
+    const file = await pending
+    const extension = format === 'Excel' ? 'xlsx' : format.toLowerCase()
+    expect(file.suggestedFilename()).toMatch(/^ideahub-\d{4}-\d{2}-\d{2}\./)
+    expect(file.suggestedFilename().endsWith('.' + extension)).toBe(true)
+    return readFile(await file.path())
+  }
+  const csv = (await download('CSV')).toString('utf8')
   expect(csv.split('\r\n')).toHaveLength(23)
   expect(csv).toContain('"Регистрационный номер";"Название";"Статус"')
   expect(csv).toContain('"100";"Идея 0"')
   expect(csv).not.toContain('Идея 22')
   expect(csv).not.toContain('"ID"')
+  const excel = await download('Excel')
+  expect(excel.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+  expect(excel.includes(Buffer.from('xl/workbook.xml'))).toBe(true)
+  expect(excel.includes(Buffer.from('xl/worksheets/sheet1.xml'))).toBe(true)
+  const pdf = await download('PDF')
+  expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
+  expect(pdf.subarray(-32).toString()).toContain('%%EOF')
+})
+
+test('leader exports all 15 fields in batches and in the original order', async ({ page }) => {
+  await server(page, { manager: true })
+  const data = Array.from({ length: 101 }, (_, i) => ({
+    id: '22222222-2222-4222-8222-' + String(i).padStart(12, '0'),
+    title: 'Идея ' + i,
+    registrationNumber: String(100 + i),
+    status: 'Implemented',
+    created: '2026-03-31T22:30:00Z',
+  }))
+  const batches: string[][] = []
+  await page.route('**/api/Suggestions/', (route) => route.fulfill({ json: data }))
+  await page.route('**/api/Suggestions/export', (route) => {
+    const { ids, fields } = route.request().postDataJSON() as { ids: string[]; fields: string[] }
+    batches.push(ids)
+    expect(fields).toEqual([
+      'authorName',
+      'departmentName',
+      'improvementObject',
+      'currentFlaws',
+      'proposedSolution',
+      'expectedEffect',
+      'commissionNote',
+      'economicEffectAmount',
+      'history',
+      'supportCount',
+    ])
+    return route.fulfill({
+      json: ids.toReversed().map((id) => ({
+        id,
+        authorName: 'Анонимно',
+        departmentName: 'Механика',
+        improvementObject: 'Станок',
+        currentFlaws: '=1+1',
+        proposedSolution: 'Щиток ' + Number(id.slice(-3)),
+        expectedResultBefore: 'Простой',
+        expectedResultAfter: 'Без остановки',
+        commissionNote: 'Согласовано',
+        economicEffectAmount: id === data[0].id ? 0 : null,
+        history: [
+          {
+            occurredAt: '2026-03-31T22:30:00Z',
+            fromStatus: 'Draft',
+            toStatus: 'Submitted',
+            note: 'Принято',
+          },
+        ],
+        supportCount: 0,
+      })),
+    })
+  })
+  await page.goto('/export')
+  await page.getByRole('button', { name: 'Выбрать все поля' }).click()
+  await expect(page.locator('.export-summary')).toContainText('101 предложение · 15 полей')
+  await expect(page.getByLabel('Фактический результат')).toBeDisabled()
+  await expect(page.getByLabel('Затраты')).toBeDisabled()
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Скачать CSV' }).click()
+  const csv = await readFile(await (await pending).path(), 'utf8')
+  expect(batches.map((batch) => batch.length)).toEqual([100, 1])
+  const first = csv.split('\r\n')[1]
+  expect(csv).toContain('Экономия / эффект, RUB')
+  expect(first).toContain('"Анонимно";"Механика";"Станок";"\'=1+1";"Щиток 0"')
+  expect(first).toContain('"До: Простой\nПосле: Без остановки";"Согласовано";"0"')
+  expect(first).toContain('01.04.')
+  expect(first).toContain('01:30 · из «Черновик» в «На проверке у модератора» — Принято";"0"')
+  expect(csv).toContain('"Щиток 100"')
+  expect(csv).not.toContain('Затраты')
+  expect(csv).not.toContain('Фактический результат')
+})
+
+test('partial export requests only selected details and stops on a missing row', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  let complete = false
+  await page.route('**/api/Suggestions/export', (route) => {
+    const { ids, fields } = route.request().postDataJSON() as { ids: string[]; fields: string[] }
+    expect(fields).toEqual(['authorName'])
+    return route.fulfill({
+      json: complete ? ids.map((id) => ({ id, authorName: 'Анонимно' })) : [],
+    })
+  })
+  await page.goto('/export')
+  await page.getByRole('button', { name: 'Выбрать все поля' }).click()
+  await page.getByRole('button', { name: 'Снять все отметки' }).click()
+  await page.getByLabel('Автор', { exact: true }).check()
+  const downloaded: string[] = []
+  page.on('download', (file) => downloaded.push(file.suggestedFilename()))
+  await page.getByRole('button', { name: 'Скачать CSV' }).click()
+  await expect(page.getByRole('alert')).toContainText('Не удалось подготовить полный файл')
+  expect(downloaded).toHaveLength(0)
+  complete = true
+  for (const format of ['CSV', 'Excel', 'PDF']) {
+    const pending = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Скачать ' + format }).click()
+    const file = await readFile(await (await pending).path())
+    if (format === 'CSV') expect(file.toString('utf8').trim()).toMatch(/^"Автор"(\r\n"Анонимно")+$/)
+    else expect(file.length).toBeGreaterThan(500)
+  }
+})
+
+test('all export formats need matching rows and at least one selected field', async ({ page }) => {
+  await server(page, { manager: true })
+  await page.goto('/analytics?filtered=1&q=БезСовпадений')
+  const actions = page.getByRole('group', { name: 'Скачать предложения' })
+  await expect(
+    page.getByText('По текущему фильтру предложений нет.', { exact: false }),
+  ).toBeVisible()
+  await expect(actions.locator('button:disabled')).toHaveCount(3)
+  await page.getByLabel('Текущий фильтр раздела').uncheck()
+  await expect(actions.locator('button:enabled')).toHaveCount(3)
+  for (const label of ['ID', 'Регистрационный номер', 'Название', 'Статус', 'Дата'])
+    await page.getByLabel(label, { exact: true }).uncheck()
+  await expect(page.getByText('Выберите хотя бы одно поле для выгрузки.')).toBeVisible()
+  await expect(actions.locator('button:disabled')).toHaveCount(3)
+  await page.getByLabel('Название', { exact: true }).check()
+  await expect(actions.locator('button:enabled')).toHaveCount(3)
+})
+
+test('exports with a date require the enterprise time zone and use it after retry', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  let available = false
+  await page.route('**/api/EnterpriseSettings/', (route) =>
+    available
+      ? route.fulfill({ json: { ...enterpriseFixture, timeZone: 'Asia/Vladivostok' } })
+      : route.fulfill({ status: 503, json: {} }),
+  )
+  await page.route('**/api/Suggestions/', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: suggestionId,
+          title: 'Проверка смены',
+          registrationNumber: '41',
+          status: 'Submitted',
+          created: '2026-03-31T16:00:00Z',
+        },
+      ],
+    }),
+  )
+  await page.goto('/export')
+  const actions = page.getByRole('group', { name: 'Скачать предложения' })
+  const date = page.getByLabel('Дата', { exact: true })
+  const warning = page.getByText('Не удалось загрузить часовой пояс и валюту предприятия.', {
+    exact: false,
+  })
+  await expect(warning).toBeVisible()
+  await expect(actions.locator('button:disabled')).toHaveCount(3)
+  await date.uncheck()
+  await expect(warning).not.toBeVisible()
+  await expect(actions.locator('button:enabled')).toHaveCount(3)
+  for (const label of ['История', 'Экономия / эффект']) {
+    const field = page.getByLabel(label, { exact: true })
+    await field.check()
+    await expect(actions.locator('button:disabled')).toHaveCount(3)
+    await field.uncheck()
+  }
+  await date.check()
+  await expect(actions.locator('button:disabled')).toHaveCount(3)
+  available = true
+  await page.getByRole('button', { name: 'Повторить загрузку настроек' }).click()
+  await expect(actions.locator('button:enabled')).toHaveCount(3)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Скачать CSV' }).click()
+  const file = await pending
+  expect(await readFile(await file.path(), 'utf8')).toContain('1 апреля 2026')
 })
 
 test('unfinished form text is restored in the same tab and never sent implicitly', async ({
@@ -1344,12 +1570,108 @@ test('unfinished form text is restored in the same tab and never sent implicitly
   expect(calls.some((c) => c.path === '/api/Suggestions/' && c.method === 'POST')).toBe(false)
 })
 
+test('leader saves and resets one enterprise section without overwriting the others', async ({
+  page,
+}) => {
+  const calls = await server(page, { manager: true })
+  await page.goto('/enterprise')
+  await expect(page.locator('.sidebar a[href="/enterprise"]')).toHaveCount(1)
+  await page.getByLabel('Полное название').fill('Завод тестовых данных')
+  await page.getByLabel('Приветствие в кабинете').fill('Тестовое приветствие')
+  await page.getByLabel('Валюта отчётов').selectOption('KZT')
+  await page.getByLabel('Часовой пояс').selectOption('Asia/Omsk')
+  await expect(page.locator('.brand-preview')).toContainText('Тестовое приветствие')
+  await page.getByRole('button', { name: 'Сохранить сведения' }).click()
+  await expect(page.getByRole('status')).toHaveText('Настройки сохранены.')
+  await page.goto('/company')
+  await expect(page.locator('.brand-preview')).toContainText('Завод тестовых данных')
+  await page.getByLabel('Фирменный цвет').fill('#205d73')
+  await page.getByLabel('Шрифт интерфейса').selectOption('system-ui')
+  await page.locator('#company-logo').setInputFiles({
+    name: 'logo.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg></svg>'),
+  })
+  await expect(page.getByRole('alert')).toContainText('PNG')
+  await page.locator('#company-logo').setInputFiles({
+    name: 'logo.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  })
+  await expect(page.getByRole('button', { name: 'Убрать логотип' })).toBeVisible()
+  await page.getByRole('button', { name: 'Сохранить оформление' }).click()
+  await expect(page.getByRole('status')).toHaveText('Настройки сохранены.')
+  await page.reload()
+  await expect(page.getByLabel('Фирменный цвет')).toHaveValue('#205d73')
+  await expect(page.getByLabel('Шрифт интерфейса')).toHaveValue('system-ui')
+  await expect(page.locator('.brand-preview img')).toHaveAttribute(
+    'src',
+    /^data:image\/png;base64,/,
+  )
+  await page.goto('/form')
+  await page.getByLabel('Как показывать поле').selectOption('hidden')
+  await expect(page.locator('.preview-field')).toHaveCount(4)
+  await page.getByRole('button', { name: /Проблема/ }).click()
+  await page.getByLabel('Название для сотрудника').fill('Текущее состояние')
+  await page.getByLabel('Подсказка поля').fill('Опишите рабочее место')
+  await expect(
+    page.locator('.preview-field').filter({ hasText: 'Текущее состояние' }),
+  ).toContainText('Опишите рабочее место')
+  await page.getByRole('button', { name: 'Сохранить настройки' }).click()
+  await expect(page.getByRole('status')).toHaveText('Настройки сохранены.')
+  await page.reload()
+  await expect(page.getByLabel('Как показывать поле')).toHaveValue('hidden')
+  await page.getByRole('button', { name: 'Сбросить раздел' }).click()
+  await expect(page.locator('.preview-field')).toHaveCount(5)
+  await page.getByRole('button', { name: 'Сохранить настройки' }).click()
+  await expect(page.getByRole('status')).toHaveText('Настройки сохранены.')
+  const writes = calls.filter((c) => c.method === 'PUT')
+  expect(writes).toHaveLength(4)
+  expect(writes.at(-1)?.body).toMatchObject({
+    companyName: 'Завод тестовых данных',
+    welcomeText: 'Тестовое приветствие',
+    brandColor: '#205d73',
+    timeZone: 'Asia/Omsk',
+    currency: 'KZT',
+    objectMode: 'required',
+    fields: enterpriseFixture.fields,
+  })
+})
+
+test('enterprise edit keeps the draft on conflict and requires a fresh version', async ({
+  page,
+}) => {
+  await server(page, { manager: true })
+  let stale = false
+  await page.route('**/api/EnterpriseSettings/', (route) => {
+    if (route.request().method() === 'PUT') {
+      stale = true
+      return route.fulfill({ status: 409, json: { detail: 'Версия устарела.' } })
+    }
+    if (stale)
+      return route.fulfill({
+        json: { ...enterpriseFixture, shortName: 'Новое значение', version: departmentId },
+      })
+    return route.fallback()
+  })
+  await page.goto('/enterprise')
+  const name = page.getByLabel('Краткое название')
+  await name.fill('Мой вариант')
+  const save = page.getByRole('button', { name: 'Сохранить сведения' })
+  await save.click()
+  await expect(page.getByRole('alert')).toContainText('Настройки изменились')
+  await expect(save).toBeDisabled()
+  await expect(name).toHaveValue('Мой вариант')
+  await page.getByRole('button', { name: 'Загрузить актуальные настройки' }).click()
+  await expect(name).toHaveValue('Новое значение')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('leader saves service settings and sees employee directory', async ({ page }) => {
   const calls = await server(page, { manager: true })
-  await page.goto('/company')
-  await page.getByLabel('Название предприятия').fill('Предприятие для предпросмотра')
-  await expect(page.locator('.brand-preview')).toContainText('Предприятие для предпросмотра')
-  await expect(page.getByRole('button', { name: 'Сохранить оформление' })).toBeDisabled()
   await page.goto('/settings')
   await page.getByRole('checkbox', { name: 'Анонимная подача' }).check()
   await page.getByRole('button', { name: 'Сохранить настройки' }).click()

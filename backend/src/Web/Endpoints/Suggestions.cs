@@ -5,8 +5,10 @@ using KaizenBoard.Application.Features.Suggestions.Commands.DecideByCommission;
 using KaizenBoard.Application.Features.Suggestions.Commands.SupportSuggestion;
 using KaizenBoard.Application.Features.Suggestions.Commands.ReturnByManager;
 using KaizenBoard.Application.Features.Suggestions.Commands.SubmitSuggestion;
+using KaizenBoard.Application.Features.Suggestions.Queries.ExportSuggestions;
 using KaizenBoard.Application.Features.Suggestions.Queries.GetSuggestions;
 using KaizenBoard.Application.Features.Suggestions.Commands.UpdateSuggestion;
+using KaizenBoard.Domain.Constants;
 using KaizenBoard.Domain.Enums;
 using KaizenBoard.Infrastructure.Identity;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -23,6 +25,9 @@ public class Suggestions : IEndpointGroup
         groupBuilder.MapPost(CreateSuggestion, "/")
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict);
         groupBuilder.MapGet(GetSuggestions, "/");
+        groupBuilder.MapPost(ExportSuggestions, "export")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.AdminL1))
+            .WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
         // ВАЖНО: search регистрируется ДО {id}
         groupBuilder.MapGet(SearchSuggestions, "search");
@@ -56,6 +61,10 @@ public class Suggestions : IEndpointGroup
         var list = await sender.Send(new GetSuggestionsQuery());
         return TypedResults.Ok(list);
     }
+
+    public static async Task<Ok<List<Dictionary<string, object?>>>> ExportSuggestions(
+        ISender sender, ExportSuggestionsQuery query, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await sender.Send(query, cancellationToken));
 
     // --- НОВЫЙ МЕТОД ---
     public static async Task<Ok<PagedResult<SuggestionDto>>> SearchSuggestions(

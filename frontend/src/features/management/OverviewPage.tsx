@@ -4,6 +4,8 @@ import { z } from 'zod'
 import type { Analytics } from '../../shared/api/contracts'
 import { statuses } from '../../shared/api/contracts'
 import { api } from '../../shared/api/resources'
+import { useEnterpriseSettings } from '../../shared/api/enterprise'
+import { useBranding } from '../../app/useBranding'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
 import { formatCount, formatRegistrationNumber } from '../../shared/lib/format'
 import { suggestionsKey, statusConfig } from '../suggestions/model'
@@ -42,6 +44,7 @@ export function EffectivenessPage() {
 }
 
 function Report({ effectiveness = false }: { effectiveness?: boolean }) {
+  const { systemName } = useBranding()
   const [params, setParams] = useSearchParams()
   const from = params.get('from') ?? ''
   const to = params.get('to') ?? ''
@@ -84,7 +87,7 @@ function Report({ effectiveness = false }: { effectiveness?: boolean }) {
   return (
     <>
       <PageHead
-        title={effectiveness ? 'Эффективность' : 'Обзор IdeaHub'}
+        title={effectiveness ? 'Эффективность' : `Обзор ${systemName}`}
         subtitle="Текущие показатели по дате первой подачи. Обе даты включены, время по UTC."
       >
         {!effectiveness && (
@@ -321,6 +324,7 @@ function Effectiveness({
   changePage: (page: number) => void
 }) {
   const pages = Math.ceil(data.implemented / 10)
+  const { data: settings } = useEnterpriseSettings()
   return (
     <>
       <div className="stats report-stats">
@@ -363,7 +367,9 @@ function Effectiveness({
               hint: 'От одобрения до внедрения',
             },
             {
-              label: 'Экономический эффект',
+              label: settings
+                ? `Экономический эффект, ${settings.currency}`
+                : 'Экономический эффект',
               value:
                 data.economicEffectAmount === null
                   ? '—'

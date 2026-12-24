@@ -81,7 +81,8 @@ public class UpdateSuggestionCommandHandler : IRequestHandler<UpdateSuggestionCo
         suggestion.Title = request.Title;
         suggestion.CurrentFlaws = request.CurrentFlaws;
         suggestion.ProposedSolution = request.ProposedSolution;
-        suggestion.ImprovementObject = request.ImprovementObject;
+        suggestion.ImprovementObject = await SuggestionInputRules.ResolveImprovementObjectAsync(
+            _context, request.ImprovementObject, suggestion.ImprovementObject, cancellationToken);
         suggestion.TargetDepartmentId = request.TargetDepartmentId;
         suggestion.TemplateId = request.TemplateId;
 

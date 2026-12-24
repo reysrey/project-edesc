@@ -11,6 +11,7 @@ public interface IApplicationDbContext
     DbSet<Suggestion> Suggestions { get; }
     DbSet<Template> Templates { get; }
     DbSet<ServiceSettings> ServiceSettings { get; }
+    DbSet<EnterpriseSettings> EnterpriseSettings { get; }
     DbSet<SuggestionSupport> SuggestionSupports { get; }
     DbSet<SuggestionActivity> SuggestionActivities { get; }
 }

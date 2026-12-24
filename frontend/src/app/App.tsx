@@ -7,9 +7,10 @@ import {
   useLocation,
   useOutletContext,
 } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import type { Profile } from '../shared/api/contracts'
 import { Layout } from './Layout'
+import { EnterpriseTheme } from './Theme'
 import { AuthPage } from '../features/auth/AuthPage'
 import { roleOf, isLeader, canModerate } from '../features/auth/roles'
 import { Dashboard } from '../features/suggestions/Dashboard'
@@ -20,13 +21,19 @@ import { useSession } from '../features/auth/session'
 import { TemplatesPage, DepartmentsPage } from '../features/catalog/CatalogPages'
 import { AnalyticsPage } from '../features/analytics/AnalyticsPage'
 import { OverviewPage, EffectivenessPage } from '../features/management/OverviewPage'
-import {
-  UsersPage,
-  FormSettingsPage,
-  CompanyPage,
-  ServiceSettingsPage,
-} from '../features/management/SettingsPages'
-import { Empty } from '../shared/ui/Feedback'
+import { Empty, Loading } from '../shared/ui/Feedback'
+
+// Кабинет сотрудника не загружает формы управления предприятием.
+function settingsPage(name: keyof typeof import('../features/management/SettingsPages')) {
+  return lazy(async () => ({
+    default: (await import('../features/management/SettingsPages'))[name],
+  }))
+}
+const UsersPage = settingsPage('UsersPage')
+const EnterprisePage = settingsPage('EnterprisePage')
+const FormSettingsPage = settingsPage('FormSettingsPage')
+const CompanyPage = settingsPage('CompanyPage')
+const ServiceSettingsPage = settingsPage('ServiceSettingsPage')
 
 function HomePage() {
   const profile = useOutletContext<Profile>()
@@ -42,7 +49,7 @@ function HomePage() {
 function LeaderOnly({ children }: { children: ReactNode }) {
   const profile = useOutletContext<Profile>()
   return isLeader(profile) ? (
-    children
+    <Suspense fallback={<Loading />}>{children}</Suspense>
   ) : (
     <Navigate to={canModerate(profile) ? '/incoming' : '/'} replace />
   )
@@ -69,7 +76,7 @@ function AppRoutes() {
     ? (location.state as SuggestionNavigation | null)?.suggestionFrom
     : undefined
   return (
-    <>
+    <EnterpriseTheme>
       <Routes location={background ?? location}>
         <Route path="/login" element={<AuthPage />} />
         <Route element={<Layout />}>
@@ -123,6 +130,14 @@ function AppRoutes() {
             }
           />
           <Route
+            path="enterprise"
+            element={
+              <LeaderOnly>
+                <EnterprisePage />
+              </LeaderOnly>
+            }
+          />
+          <Route
             path="form"
             element={
               <LeaderOnly>
@@ -163,6 +178,6 @@ function AppRoutes() {
           <Route path="suggestions/:id" element={<SuggestionRoute />} />
         </Routes>
       )}
-    </>
+    </EnterpriseTheme>
   )
 }

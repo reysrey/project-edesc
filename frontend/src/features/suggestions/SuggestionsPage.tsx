@@ -6,7 +6,8 @@ import { statuses } from '../../shared/api/contracts'
 import { api } from '../../shared/api/resources'
 import { roleOf, isLeader } from '../auth/roles'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
-import { formatDate, formatCount, formatRegistrationNumber } from '../../shared/lib/format'
+import { formatCount, formatRegistrationNumber } from '../../shared/lib/format'
+import { useDateFormatter } from '../../shared/lib/useDateFormatter'
 import { Status } from './Status'
 import { statusConfig, suggestionsKey, useServiceSettings, useSuggestions } from './model'
 import { filterSuggestions, inQueue, queues } from './queues'
@@ -25,6 +26,7 @@ export function SuggestionsPage({
   mine?: boolean
 }) {
   const profile = useOutletContext<Profile>()
+  const formatDate = useDateFormatter()
   const employee = roleOf(profile) === 'employee'
   const settings = useServiceSettings(employee && !mine)
   const boardDisabled = employee && !mine && settings.data?.boardEnabled === false

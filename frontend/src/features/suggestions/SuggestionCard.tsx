@@ -1,5 +1,6 @@
 import type { Suggestion } from '../../shared/api/contracts'
-import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
+import { formatRegistrationNumber } from '../../shared/lib/format'
+import { useDateFormatter } from '../../shared/lib/useDateFormatter'
 import { Status } from './Status'
 import { SupportButton } from './SupportButton'
 
@@ -10,6 +11,7 @@ export function SuggestionCard({
   suggestion: Suggestion
   onOpen: () => void
 }) {
+  const formatDate = useDateFormatter()
   return (
     <article className="idea">
       <div className="idea-top">

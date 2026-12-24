@@ -6,12 +6,15 @@ import { ApiError } from '../../shared/api/client'
 import { ErrorMessage, Loading } from '../../shared/ui/Feedback'
 import { DepartmentSelect } from '../../shared/ui/DepartmentSelect'
 import { Brand, ThemeToggle } from '../../app/Theme'
+import { useBranding } from '../../app/useBranding'
 import { sessionKey, useSession } from './session'
 import { isSuggestionPath } from '../suggestions/navigation'
 import type { SuggestionNavigation } from '../suggestions/navigation'
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset'
 export function AuthPage() {
+  const { companyName, shortName, systemName, logo } = useBranding()
+  const company = companyName || shortName
   const [params] = useSearchParams()
   const [mode, setMode] = useState<Mode>(params.has('resetCode') ? 'reset' : 'login')
   const [email, setEmail] = useState(params.get('email') ?? '')
@@ -123,11 +126,18 @@ export function AuthPage() {
             результат.
           </p>
         </div>
-        <div className="art-note">IDEAHUB · CULTURE OF IMPROVEMENT</div>
+        <div className="art-note">
+          {systemName.toLocaleUpperCase('ru')} · CULTURE OF IMPROVEMENT
+        </div>
       </section>
       <section className="login-panel">
         <div className="login-box">
-          <div className="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+          {(company || logo || systemName !== 'IdeaHub') && (
+            <div className="mobile-brand">
+              <Brand />
+            </div>
+          )}
+          <div className="eyebrow">{company || 'РАБОЧЕЕ ПРОСТРАНСТВО'}</div>
           <h2>
             {
               {
@@ -303,7 +313,7 @@ export function AuthPage() {
                 {mutation.isPending
                   ? 'Подождите…'
                   : {
-                      login: 'Войти в IdeaHub →',
+                      login: `Войти в ${systemName} →`,
                       register: 'Создать аккаунт →',
                       forgot: 'Получить инструкцию',
                       reset: 'Сохранить пароль',

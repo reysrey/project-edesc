@@ -1,11 +1,3 @@
-export function formatDate(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? 'Дата не указана'
-    : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(
-        date,
-      )
-}
 export function formatRegistrationNumber(value: string) {
   return `№ ${value.trim().replace(/^№\s*/, '')}`
 }

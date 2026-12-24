@@ -33,6 +33,11 @@ public class SubmitSuggestionCommandHandler : IRequestHandler<SubmitSuggestionCo
         if (request.ExpectedSubmissionCount is int expected && expected != suggestion.SubmissionCount)
             throw new InvalidOperationException("Предложение уже подавалось. Обновите карточку перед повторной подачей.");
 
+        // Поле могло стать обязательным уже после сохранения черновика.
+        if (Suggestion.CanSubmit(suggestion.Status) && string.IsNullOrWhiteSpace(suggestion.ImprovementObject))
+            await SuggestionInputRules.ResolveImprovementObjectAsync(
+                _context, suggestion.ImprovementObject, suggestion.ImprovementObject, cancellationToken);
+
         var previous = suggestion.Status;
         var number = string.IsNullOrWhiteSpace(suggestion.RegistrationNumber)
             ? await _context.NextRegistrationNumberAsync(cancellationToken)

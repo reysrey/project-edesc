@@ -80,7 +80,8 @@ public class CreateSuggestionCommandHandler : IRequestHandler<CreateSuggestionCo
             Title = input.Title,
             CurrentFlaws = input.CurrentFlaws,
             ProposedSolution = input.ProposedSolution,
-            ImprovementObject = input.ImprovementObject,
+            ImprovementObject = await SuggestionInputRules.ResolveImprovementObjectAsync(
+                _context, input.ImprovementObject, "", cancellationToken),
             TargetDepartmentId = input.TargetDepartmentId,
             TemplateId = input.TemplateId,
             IsAnonymous = input.IsAnonymous,

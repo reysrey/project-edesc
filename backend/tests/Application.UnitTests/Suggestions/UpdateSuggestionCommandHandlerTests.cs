@@ -54,6 +54,7 @@ public class UpdateSuggestionCommandHandlerTests
 
         _context = new Mock<IApplicationDbContext>();
         _context.Setup(c => c.Suggestions).Returns(CreateDbSetMock(_suggestion));
+        _context.Setup(c => c.EnterpriseSettings).Returns(CreateDbSetMock<EnterpriseSettings>());
         _context.Setup(c => c.Departments).Returns(CreateDbSetMock(new Department
         {
             Id = _suggestion.TargetDepartmentId,

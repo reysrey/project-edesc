@@ -10,6 +10,8 @@ import { queues } from '../features/suggestions/queues'
 import { useSuggestions } from '../features/suggestions/model'
 import { isSuggestionPath } from '../features/suggestions/navigation'
 import { Brand, ThemeToggle } from './Theme'
+import { useBranding } from './useBranding'
+import { useEnterpriseSettings } from '../shared/api/enterprise'
 
 function Sidebar({ leader }: { leader: boolean }) {
   const query = useSuggestions()
@@ -73,6 +75,10 @@ function Sidebar({ leader }: { leader: boolean }) {
           <NavLink className="nav-btn" to="/users">
             ♙ Пользователи
           </NavLink>
+          <NavLink className="nav-btn" to="/enterprise">
+            <Icon name="settings" />
+            Предприятие
+          </NavLink>
           <NavLink className="nav-btn" to="/form">
             ▧ Настройка формы
           </NavLink>
@@ -102,8 +108,19 @@ function Sidebar({ leader }: { leader: boolean }) {
     </aside>
   )
 }
+function SupportContacts() {
+  const { data } = useEnterpriseSettings()
+  if (!data?.supportContact && !data?.supportEmail) return null
+  return (
+    <footer className="support-contacts">
+      <strong>{data.supportContact || 'Поддержка'}</strong>
+      {data.supportEmail && <span>{data.supportEmail}</span>}
+    </footer>
+  )
+}
 export function Layout() {
   const session = useSession()
+  const branding = useBranding()
   const client = useQueryClient()
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -149,10 +166,18 @@ export function Layout() {
         Перейти к содержимому
       </a>
       <header className="topbar">
-        <NavLink to="/" className="brand-home" aria-label="IdeaHub — главная">
+        <NavLink
+          to="/"
+          className="brand-home"
+          aria-label={`${branding.shortName || branding.systemName} — главная`}
+        >
           <Brand />
         </NavLink>
-        <span className="company-label">· Пространство улучшений</span>
+        {!branding.shortName && (
+          <span className="company-label" title={branding.companyName}>
+            · {branding.companyName || 'Пространство улучшений'}
+          </span>
+        )}
         <div className="user-chip">
           <div className="user-meta">
             <b>{name}</b>
@@ -188,6 +213,7 @@ export function Layout() {
         <main id="main" className="employee-main" tabIndex={-1}>
           <ErrorMessage error={logout.error} />
           <Outlet context={profile} />
+          <SupportContacts />
         </main>
       ) : (
         <div className="admin-layout">
@@ -195,6 +221,7 @@ export function Layout() {
           <main id="main" className="admin-main" tabIndex={-1}>
             <ErrorMessage error={logout.error} />
             <Outlet context={profile} />
+            <SupportContacts />
           </main>
         </div>
       )}

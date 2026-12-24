@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../shared/api/client'
+import { formFields, useEnterpriseSettings } from '../../shared/api/enterprise'
 import { api } from '../../shared/api/resources'
 import type {
   Profile,
@@ -83,6 +84,10 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
     queryFn: ({ signal }) => api.templates(signal),
   })
   const settings = useServiceSettings()
+  const enterprise = useEnterpriseSettings()
+  const fields = formFields(enterprise.data)
+  const hideObject = enterprise.data?.objectMode === 'hidden'
+  const requireObject = enterprise.data?.objectMode === 'required'
   const [base, setBase] = useState(idea)
   const [form, setForm] = useState<SuggestionInput>(() =>
     idea
@@ -117,16 +122,19 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
           title: form.title.trim(),
           currentFlaws: form.currentFlaws.trim(),
           proposedSolution: form.proposedSolution.trim(),
-          improvementObject: form.improvementObject.trim(),
+          improvementObject: hideObject
+            ? (base?.improvementObject ?? '')
+            : form.improvementObject.trim(),
           targetDepartmentId: form.targetDepartmentId,
           templateId: form.templateId ?? null,
           isAnonymous: form.isAnonymous,
         }
         if (
-          !input.title ||
-          !input.currentFlaws ||
-          !input.proposedSolution ||
-          !input.improvementObject
+          !creation &&
+          (!input.title ||
+            !input.currentFlaws ||
+            !input.proposedSolution ||
+            (requireObject && !input.improvementObject))
         )
           throw new Error('Заполните обязательные поля содержательным текстом.')
         if (base) {
@@ -200,22 +208,32 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
       onClose={() => onClose()}
       busy={busy}
     >
-      {departments.isPending ? (
+      {departments.isPending || enterprise.isPending ? (
         <Loading />
-      ) : departments.error ? (
+      ) : departments.error || enterprise.error ? (
         <>
-          <ErrorMessage error={departments.error} />
-          <button className="btn btn-line" onClick={() => void departments.refetch()}>
+          <ErrorMessage error={departments.error ?? enterprise.error} />
+          <button
+            className="btn btn-line"
+            onClick={() => {
+              if (departments.error) void departments.refetch()
+              if (enterprise.error) void enterprise.refetch()
+            }}
+          >
             Повторить
           </button>
         </>
       ) : (
         <form
+          className="suggestion-editor"
           onSubmit={(e) => {
             e.preventDefault()
             if (!busy && !conflict) mutation.mutate(false)
           }}
         >
+          {enterprise.data.formHint && (
+            <p className="preview-form-note">{enterprise.data.formHint}</p>
+          )}
           {restored && !draftId && !creation && (
             <p className="preview-form-note">Восстановлен текст из этой вкладки.</p>
           )}
@@ -232,12 +250,12 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
           )}
           <fieldset disabled={busy || !!draftId || !!creation}>
             <div className="field">
-              <label htmlFor="idea-title">Название идеи *</label>
+              <label htmlFor="idea-title">{fields.title.label} *</label>
               <input
                 id="idea-title"
                 required
                 maxLength={200}
-                placeholder="Коротко сформулируйте предложение"
+                placeholder={fields.title.hint}
                 {...field('title')}
               />
               <small className="counter">{form.title.length}/200</small>
@@ -253,7 +271,8 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
                   change({
                     templateId: id,
                     improvementObject:
-                      form.improvementObject || (!idea && entry ? entry.improvementObject : ''),
+                      form.improvementObject ||
+                      (!hideObject && !idea && entry ? entry.improvementObject : ''),
                     targetDepartmentId:
                       form.targetDepartmentId || (!idea && entry ? (entry.departmentId ?? '') : ''),
                   })
@@ -275,21 +294,26 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
               </select>
               <ErrorMessage error={templates.error} />
             </div>
-            <div className="two-col">
+            <div className={hideObject ? undefined : 'two-col'}>
+              {!hideObject && (
+                <div className="field">
+                  <label htmlFor="idea-object">
+                    {fields.improvementObject.label}
+                    {requireObject && ' *'}
+                  </label>
+                  <input
+                    id="idea-object"
+                    required={requireObject}
+                    maxLength={200}
+                    placeholder={fields.improvementObject.hint}
+                    {...field('improvementObject')}
+                  />
+                </div>
+              )}
               <div className="field">
-                <label htmlFor="idea-object">Объект улучшения *</label>
-                <input
-                  id="idea-object"
-                  required
-                  maxLength={200}
-                  placeholder="Процесс, оборудование или рабочее место"
-                  {...field('improvementObject')}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="idea-department">Подразделение *</label>
+                <label htmlFor="idea-department">{fields.targetDepartmentId.label} *</label>
                 <select id="idea-department" required {...field('targetDepartmentId')}>
-                  <option value="">Выберите подразделение</option>
+                  <option value="">{fields.targetDepartmentId.hint}</option>
                   {departments.data?.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
@@ -304,22 +328,22 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
               </p>
             )}
             <div className="field">
-              <label htmlFor="idea-problem">Какую проблему вы заметили? *</label>
+              <label htmlFor="idea-problem">{fields.currentFlaws.label} *</label>
               <textarea
                 id="idea-problem"
                 required
                 maxLength={10_000}
-                placeholder={selectedTemplate?.problemHint || 'Опишите текущую ситуацию'}
+                placeholder={selectedTemplate?.problemHint || fields.currentFlaws.hint}
                 {...field('currentFlaws')}
               />
             </div>
             <div className="field">
-              <label htmlFor="idea-solution">Как предлагаете её решить? *</label>
+              <label htmlFor="idea-solution">{fields.proposedSolution.label} *</label>
               <textarea
                 id="idea-solution"
                 required
                 maxLength={10_000}
-                placeholder={selectedTemplate?.solutionHint || 'Опишите ваше решение'}
+                placeholder={selectedTemplate?.solutionHint || fields.proposedSolution.hint}
                 {...field('proposedSolution')}
               />
             </div>
@@ -394,10 +418,12 @@ function SuggestionEditor({ template, idea, onClose }: FormProps) {
                       <dt>Название</dt>
                       <dd>{latest.title}</dd>
                     </div>
-                    <div>
-                      <dt>Объект улучшения</dt>
-                      <dd>{latest.improvementObject}</dd>
-                    </div>
+                    {latest.improvementObject && (
+                      <div>
+                        <dt>Объект улучшения</dt>
+                        <dd>{latest.improvementObject}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Подразделение</dt>
                       <dd>{latest.departmentName ?? '—'}</dd>

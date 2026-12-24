@@ -995,3 +995,166 @@ a {
   outline: 3px solid var(--brand);
   outline-offset: 3px;
 }
+
+/* Локальная тема предпросмотра переопределяет палитру кабинета. */
+.enterprise-theme {
+  --ink: var(--text-light);
+  --company-accent: var(--company-light);
+  --login-art-bg: linear-gradient(145deg, #e9f1e8, #dce9dc 65%, #e8edda);
+  --welcome-bg: linear-gradient(120deg, #1f5a44, #3f7d5e);
+  --welcome-ink: #fff;
+  --welcome-caption: #e2eee6;
+  --welcome-button: var(--lime);
+  --welcome-button-text: #214b35;
+  --mark-bg: linear-gradient(145deg, var(--brand), #0b4935);
+  --primary-bg: var(--brand);
+  font-family: var(--font-ui);
+  color: var(--ink);
+}
+html[data-theme='dark'] .enterprise-theme:not([data-preview-theme]),
+.enterprise-theme[data-preview-theme='dark'] {
+  --ink: var(--text-dark);
+  --company-accent: var(--company-dark);
+  --login-art-bg: #1b2a20;
+  --welcome-bg: linear-gradient(120deg, #214d3b, #32654c);
+}
+.enterprise-theme[data-preview-theme] {
+  --brand: #176b50;
+  --brand-hover: #2c6248;
+  --on-brand: #fff;
+  --on-brand-hover: #fff;
+  --bg: #f3f5f2;
+  --paper: #fff;
+  --muted: #526259;
+  --line: #e2e9e2;
+  --accent-text: #245a40;
+  --accent-surface: #e8f2eb;
+  --accent-surface-text: #245a40;
+  color-scheme: light;
+}
+.enterprise-theme[data-preview-theme='dark'] {
+  --bg: #101713;
+  --paper: #18221c;
+  --muted: #afbeb3;
+  --line: #2a382e;
+  --accent-text: #b7dec5;
+  --accent-surface: #22382b;
+  --accent-surface-text: #b7dec5;
+  color-scheme: dark;
+}
+html[data-theme] .enterprise-theme[data-custom-color='true'] {
+  --brand: var(--company-accent);
+  --on-brand: var(--company-foreground);
+  --brand-hover: var(--brand);
+  --on-brand-hover: var(--paper);
+  --accent-text: var(--brand);
+  --accent-surface: color-mix(in srgb, var(--company-color) 9%, var(--paper));
+  --accent-surface-text: var(--brand);
+  --brand2: var(--accent-surface);
+  --login-art-bg: var(--accent-surface);
+  --welcome-bg: var(--company-color);
+  --welcome-ink: var(--company-foreground);
+  --welcome-caption: var(--company-foreground);
+  --welcome-button: var(--paper);
+  --welcome-button-text: var(--ink);
+  --primary-bg: var(--company-color);
+  --mark-bg: var(--company-color);
+}
+html[data-theme] .enterprise-theme .btn-primary {
+  background: var(--primary-bg);
+  color: var(--on-brand);
+}
+html[data-theme] .enterprise-theme .brandmark {
+  background: var(--mark-bg);
+  color: var(--on-brand);
+}
+html[data-theme] .enterprise-theme .btn-primary:hover:not(:disabled) {
+  background: var(--brand-hover);
+  color: var(--on-brand-hover);
+}
+html[data-theme] .enterprise-theme .welcome {
+  background: var(--welcome-bg);
+  color: var(--welcome-ink);
+}
+html[data-theme] .enterprise-theme .welcome :is(.eyebrow, p) {
+  color: var(--welcome-caption);
+}
+html[data-theme] .enterprise-theme .welcome :is(.btn-primary, .btn-light) {
+  background: var(--welcome-button);
+  color: var(--welcome-button-text);
+}
+html[data-theme] .enterprise-theme .login-box h2,
+html[data-theme] .enterprise-theme .art-copy h1,
+html[data-theme] .enterprise-theme :is(.login, .suggestion-editor) .field label,
+html[data-theme] .enterprise-theme .preview-field strong {
+  color: var(--ink);
+}
+html[data-theme] .enterprise-theme :is(.login-art, .preview-login-art) {
+  background: var(--login-art-bg);
+}
+html[data-theme] [data-custom-color='true'] .login-art::before,
+html[data-theme] [data-custom-color='true'] .login-art::after {
+  background: var(--company-color);
+  opacity: 0.06;
+}
+html[data-theme] [data-custom-color='true'] .login-art :is(.script, .brand-text) {
+  color: var(--brand);
+}
+.enterprise-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex: none;
+}
+.brand-home,
+.topbar .brand,
+.topbar .user-chip {
+  min-width: 0;
+}
+.brand-home {
+  flex-shrink: 1;
+}
+.topbar .brandmark {
+  flex: none;
+}
+.company-label,
+.topbar .brand > span,
+.topbar .user-meta b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar .user-meta {
+  min-width: 0;
+  max-width: 24vw;
+}
+.login .brand,
+.login-box .eyebrow,
+.login-box .btn,
+.admin-head h1,
+.support-contacts {
+  overflow-wrap: anywhere;
+}
+.support-contacts {
+  margin-top: 32px;
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.mobile-brand {
+  display: none;
+}
+@media (max-width: 700px) {
+  .mobile-brand {
+    display: block;
+    margin-bottom: 18px;
+  }
+  .enterprise-logo {
+    width: 32px;
+    height: 32px;
+  }
+}

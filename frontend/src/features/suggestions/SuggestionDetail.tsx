@@ -5,7 +5,8 @@ import { ApiError } from '../../shared/api/client'
 import { api } from '../../shared/api/resources'
 import { Modal } from '../../shared/ui/Modal'
 import { Empty, ErrorMessage, Loading } from '../../shared/ui/Feedback'
-import { formatDate, formatRegistrationNumber } from '../../shared/lib/format'
+import { formatRegistrationNumber } from '../../shared/lib/format'
+import { useDateFormatter } from '../../shared/lib/useDateFormatter'
 import { useSession } from '../auth/session'
 import { statusConfig, suggestionKey, suggestionsKey } from './model'
 import { isSuggestionPath } from './navigation'
@@ -46,6 +47,7 @@ function SuggestionDetail({
   onClose: () => void
 }) {
   const client = useQueryClient()
+  const formatDate = useDateFormatter()
   const query = useQuery({
     queryKey: suggestionKey(userId, id),
     queryFn: ({ signal }) => api.suggestion(id, signal),
@@ -128,10 +130,12 @@ function SuggestionDetail({
         {suggestion.isMine && <span className="record-id">Ваше предложение</span>}
       </div>
       <dl className="suggestion-facts">
-        <div>
-          <dt>Объект улучшения</dt>
-          <dd>{suggestion.improvementObject}</dd>
-        </div>
+        {suggestion.improvementObject && (
+          <div>
+            <dt>Объект улучшения</dt>
+            <dd>{suggestion.improvementObject}</dd>
+          </div>
+        )}
         <div>
           <dt>Подразделение</dt>
           <dd>{suggestion.departmentName ?? '—'}</dd>

@@ -1,14 +1,24 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useEnterpriseSettings } from '../../shared/api/enterprise'
 import { Empty, ErrorMessage, Loading, PageHead } from '../../shared/ui/Feedback'
-import { Unavailable } from '../../shared/ui/Unavailable'
-import { csvCell, formatDate, formatCount } from '../../shared/lib/format'
+import { formatCount } from '../../shared/lib/format'
+import { useDateFormatter } from '../../shared/lib/useDateFormatter'
 import { statusConfig, useSuggestions } from '../suggestions/model'
 import { filterSuggestions, queues } from '../suggestions/queues'
 import type { Queue } from '../suggestions/queues'
 import type { Suggestion } from '../../shared/api/contracts'
+import { createExport, type ExportFormat } from './exportFiles'
+import { appendDetails, extraColumns } from './exportDetails'
+import './export.css'
 
-const columns = [
+const formats = [
+  { extension: 'csv', label: 'CSV' },
+  { extension: 'xlsx', label: 'Excel' },
+  { extension: 'pdf', label: 'PDF' },
+] as const
+
+const baseColumns = [
   { key: 'id', label: 'ID', value: (s: Suggestion) => s.id },
   {
     key: 'registrationNumber',
@@ -17,47 +27,64 @@ const columns = [
   },
   { key: 'title', label: 'Название', value: (s: Suggestion) => s.title },
   { key: 'status', label: 'Статус', value: (s: Suggestion) => statusConfig[s.status].label },
-  { key: 'created', label: 'Дата', value: (s: Suggestion) => formatDate(s.created) },
 ] as const
-const unavailable = [
-  'Автор',
-  'Подразделение',
-  'Направление',
-  'Проблема',
-  'Решение',
-  'Ожидаемый эффект',
-  'Комментарий',
-  'Фактический результат',
-  'Затраты',
-  'Экономия / эффект',
-  'История',
-  'Поддержка сотрудников',
-]
+const unavailable = ['Фактический результат', 'Затраты']
 export function AnalyticsPage() {
+  const formatDate = useDateFormatter()
+  const settings = useEnterpriseSettings()
+  const basic = [
+    ...baseColumns,
+    { key: 'created', label: 'Дата', value: (s: Suggestion) => formatDate(s.created) },
+  ]
+  const columns = [...basic, ...extraColumns]
   const query = useSuggestions()
   const [params] = useSearchParams()
   const [filtered, setFiltered] = useState(params.get('filtered') === '1')
-  const [fields, setFields] = useState<string[]>(columns.map((c) => c.key))
+  const [fields, setFields] = useState<string[]>(basic.map((c) => c.key))
+  const [pending, setPending] = useState<ExportFormat | null>(null)
+  const [failed, setFailed] = useState(false)
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
   const candidate = params.get('queue') ?? 'all'
   const queue: Queue = Object.hasOwn(queues, candidate) ? (candidate as Queue) : 'all'
   const data = query.data ?? []
   const source = filtered ? filterSuggestions(data, params, queue) : data
   const selected = columns.filter((c) => fields.includes(c.key))
-  function download() {
-    const rows = [
-      selected.map((c) => c.label),
-      ...source.map((s) => selected.map((c) => c.value(s))),
-    ]
-    const url = URL.createObjectURL(
-      new Blob(['\ufeff' + rows.map((row) => row.map(csvCell).join(';')).join('\r\n')], {
-        type: 'text/csv;charset=utf-8',
-      }),
-    )
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `ideahub-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const missingSettings =
+    !settings.data &&
+    fields.some((key) => ['created', 'history', 'economicEffectAmount'].includes(key))
+  async function download(format: ExportFormat, button: HTMLButtonElement) {
+    const controller = new AbortController()
+    active.current = controller
+    setPending(format)
+    setFailed(false)
+    try {
+      const base = basic.filter((c) => fields.includes(c.key))
+      const extra = extraColumns.filter((c) => fields.includes(c.key)).map((c) => c.key)
+      const rows = source.map((s) =>
+        base.map((c) => (format === 'xlsx' && c.key === 'created' ? s.created : c.value(s))),
+      )
+      await appendDetails(rows, source, extra, settings.data?.timeZone, controller.signal)
+      if (controller.signal.aborted) return
+      const headers = selected.map(({ key, label }) => ({
+        key,
+        label: key === 'economicEffectAmount' ? label + ', ' + settings.data?.currency : label,
+      }))
+      const blob = await createExport(format, headers, rows, settings.data?.timeZone)
+      // Пока готовился файл, руководитель мог выйти или покинуть страницу.
+      if (!button.isConnected || controller.signal.aborted) return
+      const url = URL.createObjectURL(blob)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `ideahub-${new Date().toISOString().slice(0, 10)}.${format}`
+      a.click()
+    } catch {
+      if (!controller.signal.aborted) setFailed(true)
+    } finally {
+      active.current = null
+      setPending(null)
+    }
   }
   return (
     <>
@@ -65,7 +92,7 @@ export function AnalyticsPage() {
         title="Экспорт предложений"
         subtitle="Выгрузите все предложения или выбранную очередь с фильтрами."
       />
-      {query.isPending ? (
+      {query.isPending || settings.isPending ? (
         <Loading />
       ) : query.error ? (
         <>
@@ -94,15 +121,30 @@ export function AnalyticsPage() {
             </span>
             <input
               type="checkbox"
+              disabled={!!pending}
               checked={filtered}
               onChange={(e) => setFiltered(e.target.checked)}
             />
           </label>
+          <div className="export-fields-heading">
+            <b>Поля выгрузки</b>
+            <button
+              type="button"
+              className="btn btn-line"
+              disabled={!!pending}
+              onClick={() =>
+                setFields(fields.length === columns.length ? [] : columns.map((c) => c.key))
+              }
+            >
+              {fields.length === columns.length ? 'Снять все отметки' : 'Выбрать все поля'}
+            </button>
+          </div>
           <div className="export-grid">
             {columns.map((column) => (
               <label key={column.key}>
                 <input
                   type="checkbox"
+                  disabled={!!pending}
                   checked={fields.includes(column.key)}
                   onChange={(e) =>
                     setFields(
@@ -136,17 +178,42 @@ export function AnalyticsPage() {
               По текущему фильтру предложений нет. Отключите фильтр для выгрузки всех записей.
             </p>
           )}
-          <button
-            className="btn btn-primary"
-            disabled={!source.length || !selected.length}
-            onClick={download}
-          >
-            ↓ Скачать CSV
-          </button>
-          <Unavailable>
-            В выгрузку включаются только доступные данные. Остальные поля станут доступны после
-            подключения.
-          </Unavailable>
+          {missingSettings && (
+            <div className="error-message" role="alert">
+              Не удалось загрузить часовой пояс и валюту предприятия. Повторите загрузку или снимите
+              отметки «Дата», «История» и «Экономия / эффект».
+              <button className="btn btn-line" onClick={() => void settings.refetch()}>
+                Повторить загрузку настроек
+              </button>
+            </div>
+          )}
+          <div className="export-actions" role="group" aria-label="Скачать предложения">
+            {formats.map(({ extension, label }) => (
+              <button
+                key={extension}
+                className="btn btn-primary"
+                disabled={!!pending || !source.length || !selected.length || missingSettings}
+                onClick={(event) => void download(extension, event.currentTarget)}
+              >
+                {pending === extension ? (
+                  `Готовим ${label}…`
+                ) : (
+                  <>
+                    <span aria-hidden="true">↓</span> Скачать {label}
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+          {failed && (
+            <p className="error-message" role="alert">
+              Не удалось подготовить полный файл. Обновите список предложений и повторите попытку.
+            </p>
+          )}
+          <p className="file-hint">
+            В «Направлении» указан объект улучшения. Поддержка показана числом голосов. Прочерк
+            означает, что данных нет.
+          </p>
         </div>
       )}
     </>

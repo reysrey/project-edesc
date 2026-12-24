@@ -1,0 +1,25 @@
+.welcome-copy,
+.suggestion-editor label,
+.suggestion-editor .preview-form-note {
+  overflow-wrap: anywhere;
+}
+.welcome:has(.welcome-pattern),
+.welcome-pattern + .welcome-copy {
+  background: var(--welcome-bg, #1f5a44);
+}
+.welcome:has(.welcome-pattern)::after {
+  content: none;
+}
+.welcome > .welcome-pattern {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 55%;
+  height: 100%;
+  object-fit: cover;
+  mask-image: linear-gradient(to right, transparent, black);
+  z-index: 0;
+  pointer-events: none;
+}
+.suggestion-editor .field {
+  min-width: 0;
+}
